@@ -1,0 +1,17 @@
+name: portfolio-tracker-local
+services:
+  tracker:
+    build: .
+    ports:
+      - "127.0.0.1:${TRACKER_PORT:-34893}:34892"
+    environment:
+      BENCHMARK_MODE: offline
+      DB_PATH: /app/data/portfolio.db
+    volumes:
+      - local_data:/app/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+volumes:
+  local_data:

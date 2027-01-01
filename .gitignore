@@ -10,3 +10,7 @@ server/data/
 # Claude Code local context
 CLAUDE.md
 .claude/
+
+
+# Built offline tool
+/client/public/compare.html

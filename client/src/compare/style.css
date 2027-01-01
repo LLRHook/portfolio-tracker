@@ -1,0 +1,116 @@
+* { box-sizing: border-box }
+:root {
+  --paper: #f7f6f0;
+  --ink: #132f2c;
+  --muted: #53675f;
+  --teal: #006757;
+  --rule: #d1dacf;
+  --deep: #143e37;
+  --bright: #d7f7ab;
+  font: 16px/1.48 "Segoe UI", system-ui, sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+}
+body, h1, h2, h3, p { margin: 0 }
+[hidden] { display: none !important }
+button, input, select { font: inherit; color: inherit; min-width: 0 }
+button, summary, select, .slot, .slot input { cursor: pointer }
+button, select, input[type=search] { border: 1px solid #80958b; border-radius: 8px; background: white; min-height: 42px; padding: 8px 14px }
+button { font-size: .88rem; font-weight: 650 }
+button:disabled { opacity: .54; cursor: default }
+button:hover:not(:disabled), .slot:hover { background: #eaf2e5 }
+:focus-visible, .slot:focus-within { outline: 3px solid #1466b4; outline-offset: 3px }
+.wrap { max-width: 1080px; padding: 0 clamp(16px, 5vw, 48px); margin: auto }
+.mast, .wordmark, .local, .intro, .commands, .titleline, #pages, #bridge>div {
+  display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap
+}
+header { border-bottom: 1px solid var(--rule) }
+.mast { min-height: 66px; gap: 6px }
+.wordmark { font-weight: 700; letter-spacing: -.5px; gap: 8px }
+.local { font-size: .8rem; font-weight: 650; color: var(--teal); gap: 6px }
+.local>span { height: 8px; width: 8px; background: #158064; border-radius: 50% }
+.intro { margin: clamp(24px, 4vw, 46px) 0 24px; align-items: end }
+.intro>div { max-width: 570px }
+h1, h2 { font-family: Georgia, "Times New Roman", serif; font-weight: 500; line-height: 1.13; letter-spacing: -.04em }
+h1 { font-size: clamp(2.55rem, 5.5vw, 4.25rem) }
+h2 { font-size: clamp(1.65rem, 3vw, 2rem) }
+.intro p { color: var(--muted); margin-top: 10px; max-width: 56ch }
+#demo { background: var(--deep); color: white; padding-inline: 20px; border-color: var(--deep); margin-bottom: 2px }
+#demo:hover { background: var(--teal) }
+.inputs { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); gap: 18px }
+.slot { border: 1.5px dashed #80958b; background: #fffffc; padding: 18px 20px; border-radius: 12px; position: relative; display: grid; gap: 9px; overflow: hidden }
+.slot b { font-size: .78rem; margin-right: 6px; letter-spacing: .07em; color: var(--teal) }
+.slot span:first-child { font-weight: 640 }
+.slot span:nth-child(2) { font-size: .94rem; color: var(--teal); text-decoration: underline; text-underline-offset: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.slot input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0 }
+#swap { background: transparent; font-weight: 600; padding: 8px 10px; border-color: var(--rule) }
+#swap span { margin-right: 3px }
+#swap:hover:not(:disabled) { border-color: var(--teal) }
+.commands, .note, #count, #pages, details p { font-size: .88rem; color: var(--muted) }
+.commands { margin-top: 7px; gap: 0 12px }
+.quiet { border: 0; background: transparent; padding-inline: 0; text-decoration: underline; text-underline-offset: 3px }
+#problem, .notice { padding: 14px 18px; background: #fff0cf; color: #653b0a; margin: 16px 0; border-left: 4px solid #995307; overflow-wrap: anywhere }
+.titleline { margin: 27px 0 17px }
+#cards, #bridge { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1px; font-variant-numeric: tabular-nums }
+#cards { background: #42665a; border-radius: 14px; overflow: hidden }
+article { padding: clamp(15px, 2.6vw, 26px); color: white; background: var(--deep); min-width: 0 }
+article h3 { font-size: .83rem; font-weight: 500; color: #d7e4dd }
+article strong { display: block; margin-top: 5px; font-size: clamp(1.35rem, 3vw, 2rem); font-weight: 570; letter-spacing: -.045em; overflow-wrap: anywhere }
+article:last-child { color: #113e31; background: var(--bright) }
+article:last-child h3 { color: #285446 }
+#bridge { margin: 10px 0; background: var(--rule); border: 1px solid var(--rule); border-radius: 10px; overflow: hidden }
+#bridge>div { background: #fffffc; padding: 13px 17px; font-size: .87rem; gap: 4px; overflow-wrap: anywhere }
+.filters { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px }
+.filters label { font-size: .84rem; font-weight: 630; color: var(--muted) }
+.filters select, input[type=search] { display: block; width: 100%; font-size: .93rem; font-weight: 400; margin-top: 5px; padding: 9px; color: var(--ink) }
+#subtotal { margin: 16px 0 10px }
+#list { border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; background: #fffffc; font-variant-numeric: tabular-nums }
+#list>div + div { border-top: 1px solid var(--rule) }
+#list>p { padding: 18px }
+.row summary { display: grid; grid-template-columns: 18px 1fr 1.3fr 2fr 1fr; align-items: center; padding: 13px 20px; gap: 12px; overflow-wrap: anywhere }
+.row summary:hover, .row[open] summary { background: #edf3e9 }
+.row summary::before { content: '+'; color: var(--muted); font-size: 1.2rem }
+.row summary::-webkit-details-marker { display: none }
+.row[open] summary::before { content: '−' }
+.row summary:focus-visible { outline-offset: -3px }
+.symbol { font-weight: 680 }
+.symbol small { display: block; font-weight: 400; color: var(--muted) }
+.type, .values { color: var(--muted); font-size: .89rem }
+.values, .row summary b { text-align: right }
+.up { color: #006052 }
+.down { color: #a13c26 }
+table { width: 100%; table-layout: fixed; text-align: right; font-size: .88rem; border-collapse: collapse; margin: 12px 0; overflow-wrap: anywhere }
+caption { text-align: left; margin: 0 18px 8px; color: var(--muted); overflow-wrap: anywhere }
+td, th { padding: 6px 18px }
+th:first-child { text-align: left }
+#pages { margin-top: 14px }
+main>details { margin: 28px 0 54px; padding: 18px 0; border-top: 1px solid var(--rule) }
+main>details summary { font-weight: 650 }
+main>details p { margin-top: 12px; max-width: 75ch }
+@media (max-width: 760px) {
+  .inputs { gap: 8px }
+  .slot { padding: 14px }
+  .filters { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .row summary { grid-template-columns: 14px 1fr 1fr; gap: 2px 9px; padding: 12px }
+  .symbol { grid-area: 1 / 2 }
+  .type { grid-area: 2 / 2 }
+  .row summary b { grid-area: 1 / 3 }
+  .values { grid-area: 2 / 3 }
+  #bridge>div { flex-direction: column; align-items: flex-start; padding: 10px }
+}
+@media (max-width: 590px) {
+  .inputs, #cards, #bridge { grid-template-columns: minmax(0,1fr) }
+  #swap { justify-self: center; min-height: 36px; padding: 6px 12px }
+  .slot { gap: 4px }
+  article, #bridge>div { display: flex; gap: 3px 12px; flex-flow: row wrap; align-items: center; justify-content: space-between }
+  article strong { margin: 0 }
+  #pages { gap: 5px }
+  #pages button { padding-inline: 10px }
+  .filters { gap: 8px }
+  th, td { padding: 5px 8px }
+}
+@media (max-width: 375px) {
+  .filters { grid-template-columns: minmax(0,1fr) }
+  .row summary { grid-template-columns: 13px minmax(0,1fr) }
+  .row summary b, .values { grid-area: auto / 2; text-align: left }
+}

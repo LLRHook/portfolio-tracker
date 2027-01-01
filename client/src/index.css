@@ -47,11 +47,3 @@ body {
 .glow-cyan {
   box-shadow: 0 0 20px rgba(6 182 212 / 0.15), 0 0 60px rgba(6 182 212 / 0.05);
 }
-
-/* Recharts dark theme overrides */
-.recharts-cartesian-grid line {
-  stroke: rgba(255 255 255 / 0.06) !important;
-}
-.recharts-text {
-  fill: #94a3b8 !important;
-}
