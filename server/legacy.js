@@ -17,10 +17,10 @@ function combineLots(rows, snapshot = false) {
   return result;
 }
 
-function duplicateGroups(rows, snapshot) {
+function duplicateGroups(rows, snapshot, restoring = false) {
   const groups = new Map();
   for (const row of rows) {
-    const key = JSON.stringify([row.user_id, row.symbol, row.account_name || '', snapshot ? row.snapshot_date : '']);
+    const key = JSON.stringify([restoring ? null : row.user_id, row.symbol, row.account_name || '', snapshot ? row.snapshot_date : '']);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
   }
@@ -43,7 +43,7 @@ export function prepareRestore(holdings, snapshots, dailyTotals) {
   const current = [];
   const byKey = new Map();
   const key = row => JSON.stringify([row.symbol, row.account_name || '']);
-  for (const group of duplicateGroups(holdings, false)) {
+  for (const group of duplicateGroups(holdings, false, true)) {
     const row = group.length === 1 ? group[0] : combineLots(group);
     byKey.set(key(row), row);
     current.push(row);
@@ -56,7 +56,7 @@ export function prepareRestore(holdings, snapshots, dailyTotals) {
     exported.set(r.snapshot_date, (exported.get(r.snapshot_date) ?? 0) + (r.current_value ?? 0));
   }
   const history = [];
-  for (const group of duplicateGroups(snapshots, true)) {
+  for (const group of duplicateGroups(snapshots, true, true)) {
     const row = group[0];
     if (group.length === 1) { history.push(row); continue; }
     const selected = matchingSnapshot(group, row.snapshot_date === latest ? byKey.get(key(row)) : null,

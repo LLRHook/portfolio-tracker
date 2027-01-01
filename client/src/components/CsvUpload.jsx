@@ -1,198 +1,217 @@
-import { restartHistory } from '../utils/backups';
-import { useState, useCallback, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api';
-import { parseCsvPreview } from '../utils/portfolio';
+import { restartHistory } from '../utils/backups';
+import { formatCurrency } from '../utils/format';
 import { useToast } from './Toast';
 
-export default function CsvUpload({ onSuccess, onCancel }) {
+const labels = {
+  holdings: 'Current holdings', dailyTotals: 'Saved dates',
+  snapshots: 'Snapshot rows', closedPositions: 'Closed positions',
+};
+const secondary = 'rounded-lg border border-white/15 px-3 py-2 text-sm text-slate-200 hover:bg-white/5 disabled:opacity-50';
+
+function Review({ preview }) {
+  return (
+    <section aria-label="Read-only preview" data-testid="file-preview" className="space-y-3">
+      <h3 className="font-semibold text-white">
+        Read-only preview{preview.snapshotDate && ' for ' + preview.snapshotDate}
+      </h3>
+      <table aria-label="Portfolio changes" className="w-full text-right text-sm tabular-nums text-slate-200">
+        <thead className="text-xs text-slate-400">
+          <tr><th className="text-left">Portfolio</th><th>Before</th><th>After</th></tr>
+        </thead>
+        <tbody>
+          {Object.entries(labels).map(([key, label]) => (
+            <tr key={key} data-testid={'count-' + key} className="border-t border-white/10">
+              <th scope="row" className="py-2 text-left font-normal">{label}</th>
+              <td>{preview.before[key]}</td>
+              <td className="font-semibold text-cyan-300">{preview.after[key]}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <ul data-testid="preview-warnings" className="space-y-2 rounded-lg border border-amber-400/20 bg-amber-400/10 p-3 text-sm text-amber-200">
+        {preview.warnings.map(warning => <li key={warning}>{warning}</li>)}
+      </ul>
+      {preview.rows && (
+        <div className="overflow-x-auto rounded-lg border border-white/10">
+          <table aria-label="Sample holdings" className="min-w-full text-left text-sm text-slate-300">
+            <thead className="text-xs text-slate-400">
+              <tr>
+                {['Symbol', 'Description', 'Quantity', 'Cost Basis'].map(label =>
+                  <th className="px-3 py-2" key={label}>{label}</th>)}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/5">
+              {preview.rows.map((row, i) => (
+                <tr key={i}>
+                  <td className="px-3 py-2 text-cyan-400">{row.symbol}</td>
+                  <td className="px-3 py-2">{row.description}</td>
+                  <td className="px-3 py-2">{row.quantity}</td>
+                  <td className="px-3 py-2">{row.costBasis == null ? 'Unknown' : formatCurrency(row.costBasis)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {preview.after.holdings > preview.rows.length && (
+            <p className="px-3 py-2 text-xs text-slate-400">Showing the first {preview.rows.length} holdings.</p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export default function CsvUpload({ restore, onSuccess, onBack, onRestore, hasHoldings }) {
+  const [review, setReview] = useState(null);
   const [file, setFile] = useState(null);
-  const [preview, setPreview] = useState({ totalCount: 0, previewRows: [] });
-  const [dragOver, setDragOver] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState(null);
-  const [olderDate, setOlderDate] = useState(false);
-  const inputRef = useRef(null);
-  const readVersion = useRef(0);
+  const reading = Boolean(file && !review && !error);
   const { addToast } = useToast();
+  const kind = restore ? 'restore' : 'import';
+  const extension = restore ? '.json' : '.csv';
+  const limit = restore ? 128 : 10;
 
-  const handleFile = useCallback((f) => {
-    if (!f) return;
-    const version = ++readVersion.current;
-    setOlderDate(false);
-    setPreview({ totalCount: 0, previewRows: [] });
+  function discard() {
     setFile(null);
-    if (f.size > 10 * 1024 * 1024) {
-      setError('Choose a CSV under 10 MB.');
-      return;
-    }
-    if (!f.name.toLowerCase().endsWith('.csv')) {
-      setError('Please select a CSV file.');
-      return;
-    }
+    setAccepted(false);
+    setReview(null);
     setError(null);
-    setFile(f);
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      if (version !== readVersion.current) return;
-      let parsed;
-      try {
-        parsed = parseCsvPreview(e.target.result, 10);
-      } catch (err) {
-        setError(err.message);
-        return;
-      }
-      if (parsed.totalCount === 0) {
-        setError('No valid holdings found.');
-        setPreview({ totalCount: 0, previewRows: [] });
-      } else {
-        setPreview(parsed);
-      }
-    };
-    reader.onerror = () => { if (version === readVersion.current) setError('Could not read CSV.'); };
-    reader.readAsText(f);
-  }, []);
+  }
 
-  const handleDrop = useCallback((e) => {
-    e.preventDefault();
-    setDragOver(false);
-    handleFile(e.dataTransfer.files?.[0]);
-  }, [handleFile]);
-
-  const handleImport = async () => {
+  function select(file) {
+    if (saving) return;
+    discard();
     if (!file) return;
-    setUploading(true);
-    setError(null);
-    try {
-      await api.importCsv(file);
-      addToast('Holdings imported successfully!', 'success');
-      onSuccess?.();
-    } catch (err) {
-      setOlderDate(err.code === 'OLDER_DATE');
-      setError(err.message || 'Failed to import CSV');
-      addToast(err.message || 'Failed to import CSV', 'error');
-    } finally {
-      setUploading(false);
+    if (!file.name.toLowerCase().endsWith(extension) || file.size > limit * 1024 * 1024) {
+      setError({ message: 'Choose a ' + extension + ' file up to ' + limit + ' MiB.' });
+      return;
     }
-  };
+    setFile(file);
+  }
+
+  useEffect(() => {
+    if (!file) return;
+    const controller = new AbortController();
+    let worker;
+    function failed() {
+      if (controller.signal.aborted) return;
+      worker?.terminate();
+      setFile(null);
+      setError({ message: 'Could not load the preview. Check the local app and select the file again.' });
+    }
+    api.previewContext(kind, controller.signal).then(context => {
+      if (controller.signal.aborted) return;
+      if (!context?.revision || !context.counts) return failed();
+      worker = new Worker(new URL('../utils/preview.worker.js', import.meta.url), { type: 'module' });
+      worker.onerror = failed;
+      worker.onmessage = ({ data }) => {
+        if (controller.signal.aborted) return;
+        worker.terminate();
+        setFile(null);
+        if (data.error) setError(data.error);
+        else setReview({ file, preview: data.preview });
+      };
+      worker.postMessage({ file, context, kind });
+    }).catch(failed);
+    return () => {
+      controller.abort();
+      worker?.terminate();
+    };
+  }, [file, kind]);
+
+  const replacing = review && (restore || Object.values(review.preview.before).some(n => n > 0));
+  const ready = review && (!replacing || accepted) && !saving;
+  async function apply() {
+    if (!ready) return;
+    setSaving(true);
+    try {
+      const submit = restore ? api.restoreBackup : api.importCsv;
+      await submit(review.file, review.preview);
+      addToast(restore ? 'Backup restored.' : 'Holdings imported successfully!', 'success');
+      onSuccess();
+    } catch (err) {
+      discard();
+      setError({ message: ['STALE_PREVIEW', 'MISSING_ACCOUNT', 'OLDER_DATE'].includes(err.code)
+        ? 'The portfolio or date changed. Select the file again to review the latest counts.'
+        : 'Could not confirm the update. Check the dashboard before trying again.' });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function reset() {
+    setSaving(true);
+    try {
+      if (await restartHistory()) {
+        discard();
+        addToast('History cleared. Select a file to review it again.', 'success');
+      }
+    } catch {
+      setError({ message: 'Could not reset history. Check your backup and reload.' });
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
-    <div className="flex min-h-[60vh] items-center justify-center p-3 sm:p-4">
-      <div className="glass glow-cyan w-full max-w-2xl rounded-2xl p-5 sm:p-8">
-        {onCancel && (
-          <div className="mb-4">
-            <button
-              type="button"
-              onClick={onCancel}
-              className="rounded-lg border border-white/10 px-3 py-1 text-xs font-medium text-slate-300 hover:bg-white/5 hover:text-white transition"
-            >
-              &larr; Back to Dashboard
-            </button>
-          </div>
-        )}
-
-        <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-2xl bg-cyan-500/20">
-          <svg className="h-8 w-8 text-cyan-400" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5" />
-          </svg>
-        </div>
-
-        <h2 className="mb-2 text-center text-xl font-semibold text-white">Import Holdings</h2>
-        <p className="mb-6 text-center text-sm text-slate-400">
-          Export your holdings from Fidelity as CSV and upload here.
-        </p>
-
-        {error && (
-          <div className="mb-4 rounded-lg bg-rose-500/10 border border-rose-500/20 p-3 text-sm text-rose-400">{error}</div>
-        )}
-
-        {olderDate && !onCancel && (
-          <button type="button" className="mb-4 underline" disabled={uploading}
-            onClick={async () => {
-              setUploading(true);
-              try {
-                if (await restartHistory()) {
-                  setOlderDate(false);
-                  setError(null);
-                  addToast('History cleared. Review the preview before importing.', 'success');
-                }
-              } catch (err) {
-                setError(err.message || 'Could not reset history.');
-              } finally {
-                setUploading(false);
-              }
-            }}>
-            Back up and reset history
+    <main className="flex min-h-[60vh] items-center justify-center p-3 sm:p-4">
+      <div className="glass glow-cyan w-full min-w-0 max-w-2xl space-y-4 rounded-2xl p-5 sm:p-8">
+        {onBack && (
+          <button type="button" disabled={saving} onClick={() => { discard(); onBack(); }} className={secondary}>
+            &larr; {hasHoldings ? 'Back to Dashboard' : 'Back to Import'}
           </button>
         )}
-
-        <div
-          role="button"
-          tabIndex={0}
-          aria-label="Choose a positions CSV"
-          onKeyDown={e => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              inputRef.current?.click();
-            }
-          }}
-          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={handleDrop}
-          onClick={() => inputRef.current?.click()}
-          className={`mb-6 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-5 sm:p-8 text-center transition ${
-            dragOver ? 'border-cyan-400 bg-cyan-500/10' : 'border-white/10 bg-white/[0.02] hover:border-cyan-500/30 hover:bg-white/[0.04]'
-          }`}
+        <h2 className="text-xl font-semibold text-white">{restore ? 'Restore Backup' : 'Import Holdings'}</h2>
+        <p className="text-sm text-slate-300">
+          {restore ? 'Choose a Portfolio Tracker JSON backup.' : 'Choose a complete Fidelity positions CSV.'}
+          {' '}Review changes here first. The file stays in this browser until you confirm.
+        </p>
+        <label
+          onDragOver={e => e.preventDefault()}
+          onDrop={e => { e.preventDefault(); select(e.dataTransfer.files?.[0]); }}
+          className="block cursor-pointer rounded-xl border-2 border-dashed border-white/15 p-5 text-center text-sm font-medium text-cyan-300 hover:border-cyan-400 focus-within:border-cyan-400"
         >
-          <svg className="mb-3 h-10 w-10 text-slate-500" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m6.75 12-3-3m0 0-3 3m3-3v6m-1.5-15H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" />
-          </svg>
-          <p className="text-sm font-medium text-slate-300">
-            {file ? file.name : 'Drop your CSV here or click to browse'}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">CSV files only</p>
-          <input ref={inputRef} type="file" accept=".csv" className="hidden" onClick={e => e.stopPropagation()} onChange={(e) => handleFile(e.target.files?.[0])} />
-        </div>
-
-        {preview.totalCount > 0 && (
-          <>
-            <p className="text-sm text-slate-300">Snapshot for {preview.snapshotDate}. This replaces all holdings for that date. Include every account.</p>
-            <div className="mb-4 overflow-x-auto rounded-lg border border-white/10">
-              <table className="min-w-full divide-y divide-white/5 text-sm">
-                <thead>
-                  <tr>
-                    <th className="px-3 py-2 text-left text-xs font-medium text-slate-400">Symbol</th>
-                    <th className="px-3 py-2 text-left text-xs font-medium text-slate-400">Description</th>
-                    <th className="px-3 py-2 text-right text-xs font-medium text-slate-400">Quantity</th>
-                    <th className="px-3 py-2 text-right text-xs font-medium text-slate-400">Cost Basis</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {preview.previewRows.map((row, i) => (
-                    <tr key={`${row.symbol}-${i}`}>
-                      <td className="px-3 py-2 font-medium text-cyan-400">{row.symbol}</td>
-                      <td className="px-3 py-2 text-slate-300">{row.description}</td>
-                      <td className="px-3 py-2 text-right text-slate-200">{row.quantity}</td>
-                      <td className="px-3 py-2 text-right text-slate-200">{row.costBasis}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {preview.totalCount > preview.previewRows.length && (
-                <p className="px-3 py-2 text-xs text-slate-500">
-                  ...and {preview.totalCount - preview.previewRows.length} more rows
-                </p>
-              )}
-            </div>
-            <button
-              onClick={handleImport}
-              disabled={uploading}
-              className="w-full rounded-lg bg-cyan-600 px-4 py-3 text-sm font-medium text-white transition hover:bg-cyan-500 disabled:opacity-50 shadow-lg shadow-cyan-500/25"
-            >
-              {uploading ? 'Importing...' : `Import ${preview.totalCount} Holdings`}
-            </button>
-          </>
+          {restore ? 'Choose a backup' : 'Choose a positions CSV'} or drop it here
+          <span className="mt-1 block text-xs text-slate-400">{extension} up to {limit} MiB</span>
+          <input
+            type="file" className="sr-only" accept={extension} disabled={saving}
+            aria-label={restore ? 'Choose a backup' : 'Choose a positions CSV'}
+            data-testid={kind + '-file'}
+            onChange={e => { select(e.target.files?.[0]); e.target.value = ''; }}
+          />
+        </label>
+        {reading && <p role="status">Checking the file and current counts...</p>}
+        {error && <p role="alert" className="rounded-lg bg-rose-500/10 p-3 text-sm text-rose-300">{error.message}</p>}
+        {error?.code === 'OLDER_DATE' && !hasHoldings && (
+          <button type="button" className={secondary} disabled={saving} onClick={reset}>Back up and reset history</button>
         )}
+        {review && <Review preview={review.preview} />}
+        {replacing && (
+          <label className="flex items-start gap-2 text-sm text-slate-200">
+            <input type="checkbox" data-testid="confirm-replacement" disabled={saving} checked={accepted}
+              className="mt-1 accent-cyan-500" onChange={e => setAccepted(e.target.checked)} />
+            {restore ? 'Replace my entire portfolio and history with this backup.' : 'Replace current holdings and any snapshot for this date.'}
+          </label>
+        )}
+        <div className="flex flex-wrap gap-2">
+          {(reading || review) && (
+            <button type="button" data-testid="cancel-preview" disabled={saving} className={secondary}
+              onClick={() => { discard(); onBack?.(); }}>Cancel</button>
+          )}
+          {review && (
+            <button type="button" data-testid="apply-preview" onClick={apply} disabled={!ready}
+              className="flex-1 rounded-lg bg-cyan-600 px-4 py-3 text-sm font-medium text-white hover:bg-cyan-500 disabled:opacity-50">
+              {saving ? 'Saving...' : restore ? 'Restore Backup' : 'Import ' + review.preview.after.holdings + ' Holdings'}
+            </button>
+          )}
+          {!restore && !hasHoldings && !reading && !review && (
+            <button type="button" className={secondary} onClick={onRestore} disabled={saving}>Restore Backup</button>
+          )}
+        </div>
       </div>
-    </div>
+    </main>
   );
 }

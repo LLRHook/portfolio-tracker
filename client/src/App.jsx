@@ -1,13 +1,14 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { api } from './api';
 import Dashboard from './components/Dashboard';
-import CsvUpload from './components/CsvUpload';
+
+const CsvUpload = lazy(() => import('./components/CsvUpload'));
 
 function App() {
   const [holdings, setHoldings] = useState(null);
   const [closedPositions, setClosedPositions] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [showUpload, setShowUpload] = useState(false);
+  const [upload, setUpload] = useState(null);
 
   const fetchData = useCallback(() => {
     setLoading(true);
@@ -37,17 +38,21 @@ function App() {
 
   const hasExistingHoldings = Boolean(holdings && holdings.length > 0);
 
-  if (!hasExistingHoldings || showUpload) {
+  if (!hasExistingHoldings || upload) {
     return (
-      <div className="min-h-screen">
+      <Suspense fallback={<p role="status" className="p-6">Opening file review...</p>}>
         <CsvUpload
+          key={upload || 'import'}
+          restore={upload === 'restore'}
+          onRestore={() => setUpload('restore')}
           onSuccess={() => {
-            setShowUpload(false);
+            setUpload(null);
             fetchData();
           }}
-          onCancel={hasExistingHoldings ? () => setShowUpload(false) : undefined}
+          onBack={hasExistingHoldings || upload === 'restore' ? () => setUpload(null) : undefined}
+          hasHoldings={hasExistingHoldings}
         />
-      </div>
+      </Suspense>
     );
   }
 
@@ -55,8 +60,8 @@ function App() {
     <Dashboard
       holdings={holdings}
       closedPositions={closedPositions}
-      onImportCsv={() => setShowUpload(true)}
-      onDataChanged={fetchData}
+      onImportCsv={() => setUpload('import')}
+      onRestore={() => setUpload('restore')}
       onClearHoldings={() => { setHoldings([]); setClosedPositions([]); }}
     />
   );

@@ -415,6 +415,10 @@ export function createDb(dbPath) {
     }
   });
 
+  function restorePrepared(userId, { holdings, snapshots, dailyTotals, closedPositions }) {
+    restoreUserDataTx(userId, holdings, snapshots, dailyTotals, closedPositions);
+  }
+
   function restoreUserData(userId, holdings, snapshots, dailyTotals, closedPositions) {
     const clean = prepareRestore(holdings, snapshots, dailyTotals);
     restoreUserDataTx(userId, clean.holdings, clean.snapshots, dailyTotals, closedPositions);
@@ -441,6 +445,7 @@ export function createDb(dbPath) {
     getAllSnapshots,
     getAllDailyTotals,
     restoreUserData,
+    restorePrepared,
     insertClosedPosition,
     getClosedPositions,
     deleteClosedPositions,
@@ -481,6 +486,7 @@ export const getPreviousDailyTotal = (...args) => getDefaultStore().getPreviousD
 export const getLatestSnapshotPrices = (...args) => getDefaultStore().getLatestSnapshotPrices(...args);
 export const getAllSnapshots = (...args) => getDefaultStore().getAllSnapshots(...args);
 export const getAllDailyTotals = (...args) => getDefaultStore().getAllDailyTotals(...args);
+export const restorePrepared = (...args) => getDefaultStore().restorePrepared(...args);
 export const restoreUserData = (...args) => getDefaultStore().restoreUserData(...args);
 export const insertClosedPosition = (...args) => getDefaultStore().insertClosedPosition(...args);
 export const getClosedPositions = (...args) => getDefaultStore().getClosedPositions(...args);

@@ -29,7 +29,8 @@ export default defineConfig({
             {
               name: 'react-vendor',
               test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
-              priority: 15,
+              // Keep React itself out of the lazy chart dependency graph.
+              priority: 30,
             },
           ],
         },

@@ -1,5 +1,5 @@
 import { downloadBackup, restartHistory } from '../utils/backups';
-import { useState, useRef, useEffect, lazy, Suspense } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { api } from '../api';
 import { computeDaySummary } from '../utils/portfolio';
 import { useToast } from './Toast';
@@ -55,13 +55,12 @@ export default function Dashboard({
   holdings,
   closedPositions,
   onImportCsv,
-  onDataChanged,
+  onRestore,
   onClearHoldings,
 }) {
   const [clearing, setClearing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [summary, setSummary] = useState(null);
-  const restoreInputRef = useRef(null);
   const { addToast } = useToast();
 
   // Reuse the same '1m' range as PerformanceChart and AlphaChart so all three
@@ -111,21 +110,6 @@ export default function Dashboard({
     }
   }
 
-  async function handleRestore(e) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (!window.confirm('This will replace all your current data. Continue?')) return;
-    try {
-      const result = await api.restoreBackup(file);
-      addToast(`Restored ${result.holdings} holdings, ${result.snapshots} snapshots.`, 'success');
-      if (onDataChanged) onDataChanged();
-      else onClearHoldings?.();
-    } catch (err) {
-      addToast(err.message || 'Failed to restore backup', 'error');
-    }
-  }
-
   const btnClass = (color) =>
     `rounded-lg px-2.5 py-1.5 text-xs sm:px-3 sm:text-sm font-medium transition border whitespace-nowrap ${color}`;
 
@@ -149,11 +133,10 @@ export default function Dashboard({
               className={btnClass('border-emerald-500/30 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 disabled:opacity-50')}>
               {exporting ? 'Exporting...' : 'Export'}
             </button>
-            <button onClick={() => restoreInputRef.current?.click()}
+            <button onClick={onRestore}
               className={btnClass('border-amber-500/30 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20')}>
               Restore
             </button>
-            <input ref={restoreInputRef} type="file" accept=".json" className="hidden" onChange={handleRestore} />
             <button onClick={() => handleClearHoldings(false)} disabled={clearing}
               className={btnClass('border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 disabled:opacity-50')}>
               {clearing ? 'Clearing...' : 'Clear'}

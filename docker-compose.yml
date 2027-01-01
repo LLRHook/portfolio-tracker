@@ -30,6 +30,8 @@ services:
     volumes:
       - ./client:/app
       - ./server/csv.js:/server/csv.js:ro
+      - ./server/legacy.js:/server/legacy.js:ro
+      - ./server/preview.js:/server/preview.js:ro
       - client_node_modules:/app/node_modules
     depends_on:
       - server

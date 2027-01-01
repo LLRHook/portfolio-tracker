@@ -314,3 +314,26 @@ test('negative balances never cause overlapping pie slices', () => {
   assert.equal(data.totalValue, 400);
   assert.equal(data.segments[0].pct, 1);
 });
+
+test('file submission requires a review, strips filenames and never retries or echoes server details', async () => {
+  const original = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return { ok: false, status: 409, json: async () => ({ code: 'MISSING_ACCOUNT', error: 'PRIVATE' }) };
+  };
+  try {
+    const file = new File(['fictional'], 'PRIVATE.csv');
+    await assert.rejects(api.importCsv(file), /Review the file/);
+    await assert.rejects(api.restoreBackup(file), /Review the file/);
+    assert.equal(requests.length, 0);
+    await assert.rejects(api.importCsv(file, { revision: 'fixture', missing: 1 }),
+      err => err.code === 'MISSING_ACCOUNT' && !err.message.includes('PRIVATE'));
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, '/api/import?confirmReplacement=yes');
+    assert.equal(requests[0].options.body.get('file').name, 'positions.csv');
+    assert.equal(requests[0].options.headers['X-Portfolio-Revision'], 'fixture');
+  } finally {
+    globalThis.fetch = original;
+  }
+});

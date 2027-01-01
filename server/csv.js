@@ -44,8 +44,8 @@ export function parseCsvLine(line) {
           i++;
         }
       }
-      // Advance to next comma
-      while (i < len && line.charCodeAt(i) !== 44) i++;
+      while (i < len && /\s/.test(line[i])) i++;
+      if (i < len && line[i] !== ',') throw new CsvInputError('Unexpected text after a quoted field. Check the CSV columns.');
       fields.push(field.trim());
       if (i < len && line.charCodeAt(i) === 44) i++;
       else break;
@@ -128,11 +128,15 @@ function records(text) {
   return rows;
 }
 
-function amount(field) {
+function amount(field, column, record) {
+  if (!field || field === '--') return null;
   const str = stripMoney(field).replace(/^\((.+)\)$/, '-$1');
-  if (!str || str === '--') return null;
   const value = Number(str);
-  return Number.isFinite(value) ? value : null;
+  const numeric = field.replace(/^\((.+)\)$/, '$1').replace(/^(?:\$[+-]?|[+-]\$?)/, '').replace(/%$/, '');
+  if (!Number.isFinite(value) || !/^(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)$/.test(numeric)) {
+    throw new CsvInputError('Check ' + column + ' in CSV record ' + record + '. Use a number, a blank or --.');
+  }
+  return value;
 }
 
 export function parseFidelityCsv(text, fallbackDate = snapshotDay()) {
@@ -153,30 +157,51 @@ export function parseFidelityCsv(text, fallbackDate = snapshotDay()) {
   const total = headers.indexOf('cost basis total');
   if (account < 0 || ticker < 0) return { holdings: [], snapshotDate };
 
+  const required = headers.filter(h => h && ['account number', 'account name', 'symbol', 'quantity',
+    'last price', 'last price change', 'average cost basis', 'cost basis total'].includes(h));
+  if (new Set(required).size !== required.length || headers.filter(h => h.includes('current value')).length > 1) {
+    throw new CsvInputError('Duplicate CSV columns. Choose the original positions export.');
+  }
   const lots = new Map();
   for (let i = 1; i < lines.length; i++) {
     const row = parseCsvLine(lines[i]);
-    if (!VALID_ACCOUNT_RE.test(row[account] || '')) continue;
+    if (row.every(field => !field) || /^(?:Date downloaded\b|The data and information\b|\*\*)/i.test(row[0])) continue;
+    if (!VALID_ACCOUNT_RE.test(row[account] || '')) {
+      if (row.length === 1 && /^\s*"/.test(lines[i])) continue; // Quoted export disclaimer
+      throw new CsvInputError('Check the account number in CSV record ' + (i + 1) + '. Use the original positions export.');
+    }
+    if (row[ticker]?.startsWith('**')) continue;
+    if (row.length !== headers.length) {
+      throw new CsvInputError('CSV record ' + (i + 1) + ' has the wrong column count. Check commas and quotes.');
+    }
     const symbol = (row[ticker] || '').replace(/\*+$/, '');
-    if (!symbol || symbol.startsWith('**') || symbol.toLowerCase() === 'symbol') continue;
+    if (!symbol || symbol.toLowerCase() === 'symbol') {
+      throw new CsvInputError('Missing symbol in CSV record ' + (i + 1) + '. Check the positions export.');
+    }
     const accountName = row[name] || null;
-    const currentValue = amount(row[value]);
-    const qty = amount(row[shares]);
+    const number = (index, label) => amount(row[index], label, i + 1);
+    const currentValue = number(value, 'current value');
+    const qty = number(shares, 'quantity');
+    const quoted = number(price, 'last price');
+    const average = number(avg, 'average cost basis');
+    const basisTotal = number(total, 'cost basis total');
+    const priceChange = number(change, 'last price change');
     const cash = qty == null || qty === 0;
+    if (cash && currentValue == null) {
+      throw new CsvInputError('Missing quantity and value in CSV record ' + (i + 1) + '. Check the positions export.');
+    }
     if (cash && !currentValue) continue;
 
     // Prefer the exported totals. Deriving a per-unit value also handles a
     // contract whose quoted unit differs from the position's quantity unit.
     const quantity = cash ? 1 : qty;
-    const quoted = amount(row[price]);
     const currentPrice = currentValue == null ? quoted : currentValue / quantity;
     const multiplier = quoted && currentPrice != null ? currentPrice / quoted : 1;
     const unitScale = multiplier > 0 && Number.isFinite(multiplier) ? multiplier : 1;
     const valueTotal = currentValue ?? (quoted != null ? quoted * quantity : null);
-    const average = amount(row[avg]);
-    const cost = cash ? currentValue : amount(row[total]) ??
+    const cost = cash ? currentValue : basisTotal ??
       (average == null ? null : average * unitScale * quantity);
-    const lastPriceChange = cash ? 0 : (amount(row[change]) ?? 0) * unitScale;
+    const lastPriceChange = cash ? 0 : (priceChange ?? 0) * unitScale;
     const key = JSON.stringify([symbol, accountName]);
     const existing = lots.get(key);
     if (!existing) {

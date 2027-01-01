@@ -8,4 +8,6 @@
 !client/*.css
 !server/
 !server/csv.js
+!server/legacy.js
+!server/preview.js
 !server/package.json

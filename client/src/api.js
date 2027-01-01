@@ -52,6 +52,25 @@ async function request(path, options = {}) {
   return res.json();
 }
 
+async function submitFile(kind, file, review) {
+  if (!review?.revision) throw new Error('Review the file first.');
+  const form = new FormData();
+  // Leave the original filename on the device.
+  form.append('file', file, kind === 'restore' ? 'backup.json' : 'positions.csv');
+  const confirmed = kind === 'import' && review.missing ? '?confirmReplacement=yes' : '';
+  const res = await fetch(BASE_URL + '/' + kind + confirmed, {
+    method: 'POST', credentials: 'include', body: form,
+    headers: { 'X-Portfolio-Revision': review.revision },
+  });
+  if (res.status === 401) dispatchUnauthorized();
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw Object.assign(new Error('File could not be applied.'), { code: body?.code });
+  }
+  clearHistoryCache();
+  return res.json();
+}
+
 export const api = {
   // Auth (always evict cached financial history on profile/auth transitions)
   login: async (username, password) => {
@@ -84,29 +103,9 @@ export const api = {
   // Portfolio data
   getHoldings: () => request('/holdings'),
 
-  // CSV import (multipart/form-data — no JSON content-type)
-  importCsv: async (file, confirmed = false) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const res = await fetch(`${BASE_URL}/import${confirmed ? '?confirmReplacement=yes' : ''}`, {
-      method: 'POST',
-      credentials: 'include',
-      body: formData,
-    });
-    if (res.status === 401) {
-      dispatchUnauthorized();
-      throw new Error('Unauthorized');
-    }
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      if (!confirmed && body.code === 'MISSING_ACCOUNT' && window.confirm(body.error + ' Replace the whole day?')) {
-        return api.importCsv(file, true);
-      }
-      throw Object.assign(new Error(body.error || 'Failed to import CSV'), { code: body.code });
-    }
-    clearHistoryCache();
-    return res.json();
-  },
+  previewContext: (kind, signal) => request('/preview-context?kind=' + kind, { cache: 'no-store', signal }),
+  importCsv: (file, review) => submitFile('import', file, review),
+  restoreBackup: (file, review) => submitFile('restore', file, review),
 
   // Delete all holdings
   deleteHoldings: async (includeHistory = false) => {
@@ -128,26 +127,6 @@ export const api = {
     if (!res.ok) throw new Error('Failed to export backup');
     return res.blob();
   },
-  restoreBackup: async (file) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const res = await fetch(`${BASE_URL}/restore`, {
-      method: 'POST',
-      credentials: 'include',
-      body: formData,
-    });
-    if (res.status === 401) {
-      dispatchUnauthorized();
-      throw new Error('Unauthorized');
-    }
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body.error || 'Failed to restore backup');
-    }
-    clearHistoryCache();
-    return res.json();
-  },
-
   // History (in-memory only, profile/epoch-scoped, with in-flight request deduplication)
   getHistory: (range = '1m', { force = false } = {}) => {
     const normalizedRange = String(range || '1m').toLowerCase();

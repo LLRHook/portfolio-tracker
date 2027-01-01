@@ -126,7 +126,20 @@ async function run() {
     });
 
     let imported = false;
+    const writes = [];
+    const previewRequests = [];
+    const chartRequests = [];
+    const backupFile = {
+      name: 'PRIVATE.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({
+        version: 1, holdings: [{ symbol: 'MOCK', quantity: 2 }],
+        snapshots: [{ snapshot_date: '2026-01-01', symbol: 'MOCK', quantity: 2 }],
+        dailyTotals: [{ snapshot_date: '2026-01-01', total_value: 4, total_cost: 2 }],
+      })),
+    };
     let fail3mHistory = false;
+    let restored = false;
+    let pausePreview;
     const historyRequests = [];
     let blockedExternalRequests = 0;
 
@@ -134,12 +147,13 @@ async function run() {
       const req = route.request();
       const url = new URL(req.url());
 
-      if (url.hostname !== '127.0.0.1' && url.hostname !== 'localhost') {
+      if (url.origin !== staticSrv.baseUrl) {
         blockedExternalRequests++;
         await route.abort();
         return;
       }
 
+      if (url.pathname.includes('/assets/recharts-')) chartRequests.push(url.pathname);
       if (!url.pathname.startsWith('/api/')) {
         await route.continue();
         return;
@@ -151,11 +165,33 @@ async function run() {
         body: JSON.stringify(body),
       });
 
+      if (req.method() !== 'GET') writes.push({ path: url.pathname, revision: req.headers()['x-portfolio-revision'] });
+      if (url.pathname === '/api/preview-context') {
+        previewRequests.push({ method: req.method(), body: req.postData(), query: url.search });
+        if (pausePreview) await pausePreview;
+        const counts = imported
+          ? { holdings: 4, snapshots: 12, dailyTotals: 3, closedPositions: 1 }
+          : { holdings: 0, snapshots: 0, dailyTotals: 0, closedPositions: 0 };
+        return json(200, {
+          counts, revision: 'reviewed', today: '2026-03-26', latestDate: imported ? '2026-03-25' : null,
+          latest: imported ? SYNTHETIC_HOLDINGS.map(h => ({ symbol: h.symbol, account_name: h.accountName })) : [],
+          previous: [], accounts: imported ? ['Individual', 'Roth IRA'] : [], closedRows: [],
+          savedRows: imported ? [
+            { date: '2026-03-25', account_name: 'Individual', n: 3 },
+            { date: '2026-03-25', account_name: 'Roth IRA', n: 1 },
+          ] : [],
+        });
+      }
+      if (url.pathname === '/api/restore' && req.method() === 'POST') {
+        restored = true;
+        return json(200, { restored: true, holdings: 1, snapshots: 1, dailyTotals: 1, closedPositions: 0 });
+      }
       if (url.pathname === '/api/holdings' && req.method() === 'GET') {
+        if (restored) return json(200, [{ symbol: 'MOCK', quantity: 2, currentPrice: 2, currentValue: 4, costBasis: 1 }]);
         return json(200, imported ? SYNTHETIC_HOLDINGS : []);
       }
       if (url.pathname === '/api/closed-positions' && req.method() === 'GET') {
-        return json(200, imported ? SYNTHETIC_CLOSED : []);
+        return json(200, imported && !restored ? SYNTHETIC_CLOSED : []);
       }
       if (url.pathname === '/api/import' && req.method() === 'POST') {
         imported = true;
@@ -167,6 +203,7 @@ async function run() {
         if (range === '3m' && fail3mHistory) {
           return json(500, { error: 'Synthetic server error for 3m history' });
         }
+        if (restored) return json(200, { portfolio: [{ date: '2026-01-01', totalValue: 4, totalCost: 2 }], benchmark: [] });
         return json(200, SYNTHETIC_HISTORY);
       }
       return json(404, { error: `Unhandled test route: ${url.pathname}` });
@@ -184,7 +221,10 @@ async function run() {
     });
 
     await page.getByRole('button', { name: 'Import 4 Holdings' }).waitFor();
-    const previewText = await page.locator('table').innerText();
+    const previewText = await page.getByRole('table', { name: 'Sample holdings' }).innerText();
+    assert.deepEqual(writes, []);
+    assert.deepEqual(chartRequests, [], 'import must not download the chart vendor chunk');
+    assert.deepEqual(await page.getByTestId('count-holdings').locator('td').allTextContents(), ['0', '4']);
     assert.match(previewText, /SYN1/, 'preview should display SYN1');
     assert.match(previewText, /SYNTHETIC ONE, INC/, 'preview should preserve quoted comma in description');
     assert.match(previewText, /SPAXX/, 'preview should strip asterisks from SPAXX**');
@@ -193,6 +233,8 @@ async function run() {
     await page.getByRole('heading', { name: 'Portfolio Tracker' }).waitFor();
     await page.getByText('Total Value').waitFor();
     await page.waitForLoadState('networkidle');
+
+    assert.deepEqual(writes, [{ path: '/api/import', revision: 'reviewed' }]);
 
     // Wait briefly for lazy charts to mount & settle
     await page.getByRole('heading', { name: 'Portfolio Performance' }).waitFor();
@@ -324,6 +366,57 @@ async function run() {
       `mobile upload horizontal overflow: scrollWidth=${mobileUploadMetrics.scrollWidth} > innerWidth=${mobileUploadMetrics.innerWidth}`,
     );
 
+    // Replacement stays local until the user reviews and confirms. Cancel,
+    // replacing a selection and malformed files must not reuse prior consent.
+    let releasePreview;
+    pausePreview = new Promise(resolve => { releasePreview = resolve; });
+    const started = page.waitForRequest(req => req.url().includes('/preview-context?kind=import'));
+    await page.getByTestId('import-file').setInputFiles({
+      name: 'cancel.csv', mimeType: 'text/csv', buffer: Buffer.from(SYNTHETIC_CSV),
+    });
+    await started;
+    await page.getByTestId('cancel-preview').click();
+    releasePreview();
+    pausePreview = null;
+    await page.getByRole('button', { name: 'Import CSV' }).click();
+    await page.getByTestId('import-file').setInputFiles({
+      name: 'PRIVATE.csv', mimeType: 'text/csv',
+      buffer: Buffer.from(SYNTHETIC_CSV.split('\n').filter(line => !line.includes('Roth IRA')).join('\n')),
+    });
+    await page.getByTestId('file-preview').waitFor();
+    assert.match(await page.getByTestId('preview-warnings').innerText(), /Accounts missing.*1/);
+    assert.equal(await page.getByTestId('apply-preview').isDisabled(), true);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.getByTestId('confirm-replacement').check();
+    await page.getByTestId('cancel-preview').click();
+    await page.getByRole('button', { name: 'Restore', exact: true }).click();
+    await page.getByTestId('restore-file').setInputFiles(backupFile);
+    await page.getByTestId('file-preview').waitFor();
+    assert.deepEqual(await page.getByTestId('count-holdings').locator('td').allTextContents(), ['4', '1']);
+    assert.deepEqual(await page.getByTestId('count-dailyTotals').locator('td').allTextContents(), ['3', '1']);
+    assert.equal(await page.getByTestId('apply-preview').isDisabled(), true);
+    await page.getByTestId('confirm-replacement').check();
+    await page.getByTestId('restore-file').setInputFiles({ ...backupFile, buffer: Buffer.from('{"PRIVATE":') });
+    await page.getByRole('alert').waitFor();
+    assert.doesNotMatch(await page.locator('main').innerText(), /PRIVATE/);
+    assert.equal(await page.getByTestId('apply-preview').count(), 0);
+    await page.getByTestId('restore-file').setInputFiles(backupFile);
+    await page.getByTestId('file-preview').waitFor();
+    assert.equal(await page.getByTestId('apply-preview').isDisabled(), true);
+    await page.getByTestId('cancel-preview').click();
+    await page.getByText('Total Value', { exact: true }).first().waitFor();
+    assert.equal(writes.length, 1);
+    await page.getByRole('button', { name: 'Restore', exact: true }).click();
+    await page.getByTestId('restore-file').setInputFiles(backupFile);
+    await page.getByTestId('confirm-replacement').check();
+    assert.equal(writes.length, 1);
+    await page.getByTestId('apply-preview').click();
+    await page.getByRole('heading', { name: 'Portfolio Tracker' }).waitFor();
+    await page.getByRole('button', { name: /Holdings\s*1/ }).click();
+    await page.getByText('Showing 1 of 1').waitFor();
+    assert.match(await page.locator('tbody').innerText(), /MOCK/);
+    assert.deepEqual(writes, [{ path: '/api/import', revision: 'reviewed' }, { path: '/api/restore', revision: 'reviewed' }]);
+    assert.ok(previewRequests.every(r => r.method === 'GET' && r.body === null && /^\?kind=(import|restore)$/.test(r.query)));
     assert.equal(blockedExternalRequests, 0, 'app should never attempt external network requests');
     assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join('; ')}`);
     assert.deepEqual(
@@ -334,7 +427,10 @@ async function run() {
 
     console.log(JSON.stringify({
       status: 'PASS',
-      workflows: ['import-preview', 'deduplicated-history', 'reload', 'filtering-sorting', 'error-recovery', 'mobile-375px'],
+      workflows: ['import-preview', 'deduplicated-history', 'reload', 'filtering-sorting', 'error-recovery', 'mobile-375px',
+        'local-replacement-review', 'cancel-pending-preview', 'cancel-import-and-restore', 'invalid-backup', 'confirm-restore'],
+      readOnlyRequests: previewRequests.length,
+      confirmedWrites: writes.length,
       initial1mHistoryRequests: initial1mCount,
       storageCounts,
       mobileDashboardMetrics,

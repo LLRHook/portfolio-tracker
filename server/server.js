@@ -7,7 +7,9 @@ import multer from 'multer';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fetchSpyPriceOnDate, fetchSpyHistory } from './quotes.js';
-import { parseFidelityCsv, CsvInputError, snapshotDay } from './csv.js';
+import { createHash, randomUUID } from 'node:crypto';
+import { CsvInputError, snapshotDay } from './csv.js';
+import { decodeFile, parseImport, parseBackup } from './preview.js';
 import { alignBenchmarkSeries, computeHoldingMetrics } from './analytics.js';
 import * as defaultDb from './db.js';
 
@@ -113,27 +115,70 @@ export function createApp({
     res.json({ linked, username: req.session.username });
   });
 
+  // No file, portfolio copy or pending write is stored for a preview. A
+  // different profile, process, Eastern day or SQLite write expires the review.
+  const instance = randomUUID();
+  function revision(userId) {
+    const changes = store.db.prepare('SELECT total_changes()').pluck().get();
+    const external = store.db.pragma('data_version', { simple: true });
+    return createHash('sha256').update(JSON.stringify([instance, userId, snapshotDay(now()), changes, external])).digest('hex');
+  }
+
+  function stale(req, userId) {
+    const expected = req.get('X-Portfolio-Revision');
+    return expected !== undefined && expected !== revision(userId);
+  }
+
+  function reviewAgain(res) {
+    return res.status(409).json({ code: 'STALE_PREVIEW', error: 'The portfolio or date changed. Review the file again.' });
+  }
+
+  function portfolioCounts(userId) {
+    return store.db.prepare(`
+      SELECT (SELECT count(*) FROM holdings WHERE user_id = @userId) AS holdings,
+             (SELECT count(*) FROM snapshots WHERE user_id = @userId) AS snapshots,
+             (SELECT count(*) FROM daily_totals WHERE user_id = @userId) AS dailyTotals,
+             (SELECT count(*) FROM closed_positions WHERE user_id = @userId) AS closedPositions
+    `).get({ userId });
+  }
+
+  app.get('/api/preview-context', (req, res) => {
+    const userId = getUserId(req);
+    res.set('Cache-Control', 'no-store');
+    const read = store.db.transaction(() => {
+      const counts = portfolioCounts(userId);
+      const context = { revision: revision(userId), counts };
+      if (req.query.kind === 'restore') return context;
+      // Only two sets of symbol keys are needed to predict closures.
+      const latestDate = store.getLatestSnapshotDate(userId);
+      const previousDate = latestDate && store.getPreviousDailyTotal(userId, latestDate)?.snapshot_date;
+      const keys = store.db.prepare('SELECT symbol, account_name FROM snapshots WHERE user_id = ? AND snapshot_date = ?');
+      return {
+        ...context, today: snapshotDay(now()), latestDate,
+        latest: latestDate ? keys.all(userId, latestDate) : [],
+        previous: previousDate ? keys.all(userId, previousDate) : [],
+        accounts: store.db.prepare('SELECT DISTINCT account_name FROM holdings WHERE user_id = ?').pluck().all(userId),
+        // Older backups may have rows without a corresponding daily total.
+        // Include only dates that an incoming CSV can replace.
+        savedRows: store.db.prepare(
+          'SELECT snapshot_date AS date, account_name, count(*) AS n FROM snapshots ' +
+          'WHERE user_id = ? AND snapshot_date >= ? GROUP BY snapshot_date, account_name'
+        ).all(userId, latestDate || ''),
+        closedRows: store.db.prepare(
+          'SELECT close_date AS date, count(*) AS n FROM closed_positions ' +
+          'WHERE user_id = ? AND close_date >= ? GROUP BY close_date'
+        ).all(userId, latestDate || ''),
+      };
+    });
+    res.json(read());
+  });
+
   app.post('/api/import', upload.single('file'), async (req, res) => {
     try {
-      if (!req.file) {
-        return res.status(400).json({ error: 'No file uploaded' });
-      }
-
-      const csvText = req.file.buffer.toString('utf-8');
-      const { holdings, snapshotDate } = parseFidelityCsv(csvText, snapshotDay(now()));
-
-      if (holdings.length === 0) {
-        return res.status(400).json({ error: 'No valid holdings found in CSV' });
-      }
-
+      if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
       const userId = getUserId(req);
-
-      if (snapshotDate > snapshotDay(now())) {
-        return res.status(400).json({ error: 'The download date is in the future. Check the export date.' });
-      }
-      if (holdings.some(h => h.currentValue == null)) {
-        return res.status(400).json({ error: 'Every position needs a current value or price. No changes were made.' });
-      }
+      if (stale(req, userId)) return reviewAgain(res);
+      const { holdings, snapshotDate } = parseImport(decodeFile(req.file.buffer), snapshotDay(now()));
       const accounts = new Set(holdings.map(h => h.accountName || ''));
       const missingAccount = () => req.query.confirmReplacement !== 'yes' &&
         store.db.prepare('SELECT DISTINCT account_name FROM snapshots WHERE user_id = ? AND snapshot_date = ?')
@@ -170,6 +215,7 @@ export function createApp({
 
       // All reads that drive writes occur after the asynchronous quote lookup.
       const importSnapshot = store.db.transaction(() => {
+        if (stale(req, userId)) return 'stale';
         if (isHistoric()) return null;
         if (missingAccount()) return 'warn';
         const prev = store.getPreviousDailyTotal(userId, snapshotDate);
@@ -219,12 +265,12 @@ export function createApp({
         return spyShares;
       });
       const spyShares = importSnapshot.immediate();
+      if (spyShares === 'stale') return reviewAgain(res);
       if (spyShares === null) return conflict();
       if (spyShares === 'warn') return warn();
       res.json({ imported: holdings.length, snapshotDate, spyShares });
     } catch (err) {
       if (err instanceof CsvInputError) return res.status(400).json({ error: err.message });
-      console.error('Import error:', err.message);
       res.status(500).json({ error: 'Failed to import CSV' });
     }
   });
@@ -308,37 +354,27 @@ export function createApp({
     try {
       if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
-      let backup;
-      try {
-        backup = JSON.parse(req.file.buffer.toString('utf-8'));
-      } catch {
-        return res.status(400).json({ error: 'Invalid JSON file' });
-      }
-
-      if (!backup.version || !Array.isArray(backup.holdings) ||
-          !Array.isArray(backup.snapshots) || !Array.isArray(backup.dailyTotals)) {
-        return res.status(400).json({ error: 'Invalid backup format' });
-      }
-      if (backup.version > 1) {
-        return res.status(400).json({ error: 'Backup version not supported. Update your app.' });
-      }
-
       const userId = getUserId(req);
-      let restored;
-      try {
-        restored = store.restoreUserData(userId, backup.holdings, backup.snapshots, backup.dailyTotals, backup.closedPositions);
-      } catch (err) {
-        if (err instanceof defaultDb.BackupFormatError) return res.status(400).json({ error: err.message });
-        throw err;
-      }
+      const data = parseBackup(decodeFile(req.file.buffer));
+      const apply = store.db.transaction(() => {
+        if (stale(req, userId)) return false;
+        if (!data.holdings.length && !data.snapshots.length && !data.dailyTotals.length && !data.closedPositions.length) {
+          // An empty legacy export may round-trip into an empty database only.
+          if (Object.values(portfolioCounts(userId)).every(n => n === 0)) return true;
+          throw new defaultDb.BackupFormatError('This backup is empty. Select a backup with positions or history.');
+        }
+        store.restorePrepared(userId, data);
+        return true;
+      });
+      if (!apply.immediate()) return reviewAgain(res);
       res.json({
-        restored: true,
-        holdings: restored.holdings,
-        snapshots: restored.snapshots,
-        dailyTotals: backup.dailyTotals.length,
+        restored: true, holdings: data.holdings.length, snapshots: data.snapshots.length,
+        dailyTotals: data.dailyTotals.length, closedPositions: data.closedPositions.length,
       });
     } catch (err) {
-      console.error('Restore error:', err.message);
+      if (err instanceof defaultDb.BackupFormatError || err instanceof CsvInputError) {
+        return res.status(400).json({ error: err.message });
+      }
       res.status(500).json({ error: 'Failed to restore backup' });
     }
   });
@@ -394,7 +430,13 @@ export function createApp({
       if (err.code === 'LIMIT_FILE_SIZE') {
         return res.status(413).json({ error: _req.path === '/api/restore' ? 'Backup exceeds 128 MB limit' : 'CSV exceeds 10 MB limit' });
       }
-      return res.status(400).json({ error: err.message });
+      return res.status(400).json({ error: 'Upload one file in the file field.' });
+    }
+    if (_req.path === '/api/preview-context') {
+      return res.status(500).json({ error: 'Unable to load portfolio counts.' });
+    }
+    if (['/api/import', '/api/restore'].includes(_req.path)) {
+      return res.status(400).json({ error: 'Unreadable upload. Select a complete file.' });
     }
     next(err);
   });
