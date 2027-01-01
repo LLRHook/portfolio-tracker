@@ -58,8 +58,9 @@ test('a Fidelity export with a comma at the end of each row imports every positi
     assert.deepEqual(await res.json(), { imported: 3, snapshotDate: '2026-03-24', spyShares: 0 });
     const rows = await (await fetch(`${server.baseUrl}/api/holdings`)).json();
     assert.deepEqual(
-      rows.map(r => [r.accountName, r.symbol, r.quantity, r.costBasis, r.currentValue]),
-      [['Individual', 'SPAXX', 1, 123.45, 123.45], ['Individual', 'VTI', 10, 200, 2500], ['ROTH IRA', 'GIFT', 2, null, 1968]],
+      rows.map(r => [r.accountName, r.symbol, r.quantity, r.costBasis, r.currentValue])
+        .sort((a, b) => a[1].localeCompare(b[1])),
+      [['ROTH IRA', 'GIFT', 2, null, 1968], ['Individual', 'SPAXX', 1, 123.45, 123.45], ['Individual', 'VTI', 10, 200, 2500]],
     );
   } finally {
     await server.close();
