@@ -6,6 +6,7 @@ import session from 'express-session';
 import memoryStore from 'memorystore';
 import bcrypt from 'bcrypt';
 import multer from 'multer';
+import { readChoices } from './accounts.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fetchSpyPriceOnDate, fetchSpyHistory } from './quotes.js';
@@ -196,7 +197,9 @@ export function createApp({
       if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
       const userId = getUserId(req);
       if (stale(req, userId)) return reviewAgain(res);
-      const { holdings, snapshotDate } = parseImport(decodeFile(req.file.buffer), snapshotDay(now()));
+      const { holdings, snapshotDate } = parseImport(decodeFile(req.file.buffer), snapshotDay(now()), {
+        choices: readChoices(req.body?.accountLabels),
+      });
       const accounts = new Set(holdings.map(h => h.accountName || ''));
       const missingAccount = () => req.query.confirmReplacement !== 'yes' &&
         store.db.prepare('SELECT DISTINCT account_name FROM snapshots WHERE user_id = ? AND snapshot_date = ?')
@@ -253,26 +256,27 @@ export function createApp({
           .run(userId, snapshotDate);
         store.db.prepare('DELETE FROM closed_positions WHERE user_id = ? AND close_date = ?')
           .run(userId, snapshotDate);
-        if (prev) {
-          const previous = store.db.prepare(
-            'SELECT * FROM snapshots WHERE user_id = ? AND snapshot_date = ?'
-          ).all(userId, prev.snapshot_date);
-          const symbols = new Set(holdings.map(h => JSON.stringify([h.symbol, h.accountName || ''])));
-          for (const position of previous) {
-            if (symbols.has(JSON.stringify([position.symbol, position.account_name || '']))) continue;
-            store.insertClosedPosition(userId, {
-              ...position,
-              last_price: position.current_price ?? position.cost_basis,
-              close_date: snapshotDate,
-            });
-          }
-        }
-
         store.deleteHoldings(userId);
         for (const holding of holdings) {
           store.upsertHolding(userId, holding);
           store.insertSnapshot(userId, snapshotDate, holding);
         }
+        // Compare against the just-written accounts. The existing composite
+        // keys let SQLite match a complete day without materializing every
+        // previous row in JS or sending one statement per closed position.
+        if (prev) store.db.prepare(`
+          INSERT INTO closed_positions
+            (user_id, symbol, description, quantity, cost_basis, last_price, close_date, account_name)
+          SELECT s.user_id, s.symbol, s.description, s.quantity, s.cost_basis,
+                 COALESCE(s.current_price, s.cost_basis), ?, s.account_name
+          FROM snapshots AS s
+          WHERE s.user_id = ? AND s.snapshot_date = ?
+            AND NOT EXISTS (
+              SELECT 1 FROM holdings AS h
+              WHERE h.user_id = s.user_id AND h.symbol = s.symbol AND h.account_name = s.account_name
+            )
+        `).run(snapshotDate, userId, prev.snapshot_date);
+
         store.insertDailyTotal(userId, snapshotDate, {
           totalValue,
           totalCost,
@@ -288,7 +292,7 @@ export function createApp({
       if (spyShares === 'warn') return warn();
       res.json({ imported: holdings.length, snapshotDate, spyShares });
     } catch (err) {
-      if (err instanceof CsvInputError) return res.status(400).json({ error: err.message });
+      if (err instanceof CsvInputError) return res.status(400).json({ error: err.message, code: err.code });
       res.status(500).json({ error: 'Failed to import CSV' });
     }
   });

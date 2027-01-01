@@ -9,6 +9,7 @@ client/public/compare.html
 !client/*.js
 !client/*.css
 !server/
+!server/accounts.js
 !server/analytics.js
 !server/csv.js
 !server/db.js

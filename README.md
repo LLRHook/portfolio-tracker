@@ -23,7 +23,7 @@ Open `client/public/compare.html` directly, even on a machine without Node. Use 
 3. Filter by account, symbol or change. Expand a position for quantity, value and total cost. The cards stay tied to the complete files. The subtotal follows your filters.
 4. **Save comparison JSON** includes all rows, account aliases, symbols, quantities and amounts in cents. Keep it private. **Clear files** forgets the tab’s selections and results. It leaves your original files and downloads alone.
 
-The comparison uses the account number **only in the local worker** to match symbols across files. This keeps same-name accounts distinct. Aliases start at Account 1 in order of appearance. Saved imports keep their existing display-name grouping. Use unique account names before saving. This tool handles USD amounts and rounds grouped values to cents.
+The comparison uses the account number **only in the local worker** to match symbols across files. This keeps same-name accounts distinct. Aliases start at Account 1 in order of appearance. The dashboard checks for duplicate names before a saved import and lets you assign separate nicknames. This tool handles USD amounts and rounds grouped values to cents.
 
 ## Features
 
@@ -85,11 +85,24 @@ Holdings sort and filter across all rows before paging. Closed positions load on
 - Treat the dashboard as a personal, local tool. The existing single-user mode auto-selects a local account. Keep it on loopback and do not expose it to the public internet.
 - Choose **Import CSV** or **Restore**. On an empty dashboard, use **Restore Backup** for a version 1 JSON export. A browser worker checks the selected file using the same validation as the local server. The review reads current counts and, for CSVs, the account and symbol keys needed to predict changes. The file stays in the browser until you apply it.
 - Compare holdings, saved dates, snapshot rows and closed positions. A restore replaces all four. Check the replacement box and click the final action to apply changes. Cancel discards the selection. If the portfolio or Eastern date changes, review the file again. Empty backups cannot erase an existing portfolio.
-- Include the account number column in CSVs. Positions are grouped by account name and symbol. Use unique account names if you need separate totals. Raw account numbers are not retained as identifiers.
+- Include the account number column in CSVs. SQLite identifies each position by account name and symbol. The browser asks for nicknames if different account numbers share a name or if several accounts are unnamed. A direct import with unresolved names is rejected before any quote or write.
 - Use complete snapshots in ascending date order. The downloaded date controls the snapshot, with US Eastern time as the fallback when the footer is missing. An older file is rejected without writes. A correction for the latest date replaces the entire date. Back up before any import. Missing accounts on a same-day correction require confirmation. Clear retains saved dates. To deliberately restart with earlier dates, use Back up and reset history and verify that the download was saved before confirming.
 - For lots missing some costs, the combined basis is unknown. Cost-based totals only include known positions. Positive allocation percentages exclude negative balances. The comparison series estimates contributions from increases in known basis. When a quote or cost is missing, the comparison resumes with the next fully priced import. It is an approximation, and a change between snapshots may include deposits or withdrawals.
 - Size limits are 10 MiB for a positions CSV and 128 MiB for a JSON backup. Before upgrading a legacy installation, stop the app and copy the data directory. Unnamed lots are combined in current holdings. Same-day duplicate snapshots are combined only when current quantities or the daily total corroborate them. Otherwise the latest row is shown and earlier originals remain in SQLite tables named `legacy_*_duplicates` outside the ordinary JSON export.
 - Use Node 24 for parity with CI. Run `npm ci` and `npm test` in each of `client` and `server`. The client production build is `npm run build`. For a browser check use `npm run test:e2e` from the built client with Playwright Core and Chromium available. The fixture uses a direct local HTML file, loopback and mocked data. CI also restores a 1,300-row backup in a disposable, network-isolated container with a read-only root.
+
+### Keep two accounts with the same name separate
+
+Use a **new, empty test dashboard** or the offline comparison for the two
+fictional files below. Each CSV is a full snapshot.
+
+1. [First day](examples/same-name-first.csv) has two accounts named Plan. In the dashboard, give record 2 the nickname North and record 3 the nickname South. Record 4 belongs to North. Choose **Preview with names**. Check for seven units under North and five under South.
+2. [Next day](examples/same-name-next.csv) reverses their order. Match record 2 to South and record 3 to North. The saved positions should stay open. The two files total $60 and $72 respectively.
+3. If only one account appears on a later day, use **Edit account names** before confirming. Keep the original nickname to avoid recording a closure. Check the figures and omitted-account warning before replacing any holdings.
+
+Record numbers count the header as 1 and skip empty lines. A quoted multiline description belongs to one record. The file stays in the browser until you confirm. Confirmation sends the full CSV and any chosen names to your local server. Account numbers from the identifier column are used during parsing and discarded. Nicknames are stored in the database and backups, so keep identifiers out of them. Names already in old data stay unchanged.
+
+The editor accepts up to 128 assignments of 96 characters each. For larger sets with duplicate names, work on a copy and provide distinct account names in the CSV. The dashboard never splits previously combined positions automatically.
 
 ### Supported CSV Format
 

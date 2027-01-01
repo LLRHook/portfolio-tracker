@@ -1,6 +1,7 @@
 // Shared by the lazy browser review screen and both write endpoints.
 // Only controlled error messages can reach the review UI.
 import { CsvInputError, parseFidelityCsv } from './csv.js';
+import { savedAccounts, maxAccountChoices, labelLimit } from './accounts.js';
 import { BackupFormatError, prepareRestore } from './legacy.js';
 
 export function decodeFile(buffer) {
@@ -13,7 +14,9 @@ export function decodeFile(buffer) {
 
 export function parseImport(text, today, options) {
   if (text.includes('\0')) throw new CsvInputError('Choose a UTF-8 positions CSV.');
-  const parsed = parseFidelityCsv(text, options?.accountAlias ? null : today, options);
+  const accounts = options?.accountAlias ? null : savedAccounts(options?.choices);
+  const parsed = parseFidelityCsv(text, accounts ? today : null,
+    accounts ? { savedAccount: accounts.resolve } : options);
   const { holdings, snapshotDate } = parsed;
   if (!holdings.length) {
     throw new CsvInputError('No valid holdings found. Check for Account Number and Symbol columns and at least one position.');
@@ -25,6 +28,10 @@ export function parseImport(text, today, options) {
   if (holdings.some(h => [h.currentValue, h.currentPrice, h.quantity, h.costBasis, h.lastPriceChange]
     .some(n => n != null && !Number.isFinite(n)))) {
     throw new CsvInputError('Position values are out of range. Check the amounts in the CSV.');
+  }
+  if (accounts) {
+    const slots = accounts.assign(holdings);
+    if (options?.review) parsed.slots = slots;
   }
   return parsed;
 }
@@ -113,8 +120,18 @@ export function previewBackup(text, context) {
   return { before: context.counts, after, warnings, revision: context.revision };
 }
 
-export function previewImport(text, context) {
-  const { holdings, snapshotDate } = parseImport(text, context.today);
+export function previewImport(text, context, choices) {
+  // Only the local preview gets the bounded assignment list. Never include
+  // account numbers in a form field, validation error or SQLite key.
+  const savedNames = context.accounts.filter(name => name && name.length <= labelLimit).slice(0, maxAccountChoices);
+  let parsed;
+  try {
+    parsed = parseImport(text, context.today, { choices, review: true });
+  } catch (err) {
+    if (err.code === 'ACCOUNT_LABELS') err.savedNames = savedNames;
+    throw err;
+  }
+  const { holdings, snapshotDate, slots } = parsed;
   const { counts, latest, previous, latestDate, savedRows, closedRows, accounts, revision } = context;
   if (latestDate && snapshotDate < latestDate) {
     throw Object.assign(new CsvInputError('This CSV predates the latest snapshot. Choose the latest date or a newer export.'), { code: 'OLDER_DATE' });
@@ -140,5 +157,6 @@ export function previewImport(text, context) {
   if (missing) warnings.push('Accounts missing from this file (' + missing + ') will disappear from the current portfolio.');
   if (closed) warnings.push('The app will mark ' + closed + (closed === 1 ? ' position' : ' positions') + ' as closed on this date.');
   if (!/^\s*"?Date downloaded\b/im.test(text)) warnings.push('No download date found. Using today in US Eastern time.');
-  return { before: counts, after, warnings, revision, snapshotDate, rows: holdings.slice(0, 10), missing };
+  return { before: counts, after, warnings, revision, snapshotDate, rows: holdings.slice(0, 10), missing,
+    slots, savedNames, choices };
 }

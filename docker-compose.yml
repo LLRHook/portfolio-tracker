@@ -30,6 +30,7 @@ services:
       - SERVER_PORT=${SERVER_PORT:-34892}
     volumes:
       - ./client:/app
+      - ./server/accounts.js:/server/accounts.js:ro
       - ./server/csv.js:/server/csv.js:ro
       - ./server/legacy.js:/server/legacy.js:ro
       - ./server/preview.js:/server/preview.js:ro

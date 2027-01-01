@@ -139,7 +139,7 @@ function amount(field, column, record) {
   return value;
 }
 
-export function parseFidelityCsv(text, fallbackDate = snapshotDay(), { accountAlias, previewOnly = false } = {}) {
+export function parseFidelityCsv(text, fallbackDate = snapshotDay(), { accountAlias, savedAccount, previewOnly = false } = {}) {
   const lines = typeof text === 'string' ? records(text.replace(/^\uFEFF/, '')) : [];
   const snapshotDate = extractSnapshotDate(lines, fallbackDate);
   if (lines.length < 2) return { holdings: [], snapshotDate };
@@ -182,9 +182,7 @@ export function parseFidelityCsv(text, fallbackDate = snapshotDay(), { accountAl
     if (!symbol || symbol.toLowerCase() === 'symbol') {
       throw new CsvInputError('Missing symbol in CSV row ' + (i + 1) + '. Check the positions export.');
     }
-    // The offline comparator uses per-run aliases so two accounts with
-    // the same display name stay distinct. Saved imports keep their old keys.
-    const accountName = accountAlias ? accountAlias(row[account]) : row[name] || null;
+
     const number = (index, label) => amount(row[index], label, i + 1);
     const currentValue = number(value, 'current value');
     const qty = number(shares, 'quantity');
@@ -214,6 +212,10 @@ export function parseFidelityCsv(text, fallbackDate = snapshotDay(), { accountAl
     const cost = cash ? currentValue : basisTotal ??
       (average == null ? null : average * unitScale * quantity);
     const lastPriceChange = cash ? 0 : (priceChange ?? 0) * unitScale;
+    // The offline comparison has its own per-run aliases. A saved review
+    // assigns an independent slot per source account before combining lots.
+    const accountName = savedAccount ? savedAccount(row[account], row[name] || '', i + 1, symbol)
+      : accountAlias ? accountAlias(row[account]) : row[name] || null;
     const key = JSON.stringify([symbol, accountName]);
     const existing = lots.get(key);
     if (!existing) {

@@ -17,14 +17,19 @@ export function ToastProvider({ children }) {
     }
   }, []);
 
+  const clearSuccess = useCallback(() => {
+    setToasts(previous => previous.some(t => t.type === 'success')
+      ? previous.filter(t => t.type !== 'success') : previous);
+  }, []);
+
   const removeToast = useCallback((id) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
   return (
-    <ToastContext.Provider value={{ addToast }}>
+    <ToastContext.Provider value={{ addToast, clearSuccess }}>
       {children}
-      <div className="fixed bottom-4 left-4 right-4 sm:left-auto z-50 space-y-2">
+      <div aria-live="polite" className="pointer-events-none fixed bottom-4 left-4 right-4 sm:left-auto z-50 space-y-2">
         {toasts.map((toast) => (
           <ToastItem key={toast.id} toast={toast} onClose={() => removeToast(toast.id)} />
         ))}
@@ -69,7 +74,8 @@ function ToastItem({ toast, onClose }) {
       <p className="flex-1 text-sm">{toast.message}</p>
       <button
         onClick={onClose}
-        className="text-slate-500 hover:text-white"
+        aria-label="Dismiss notification"
+        className="pointer-events-auto h-8 w-8 text-slate-300 hover:text-white"
       >
         &times;
       </button>

@@ -57,6 +57,7 @@ async function submitFile(kind, file, review) {
   const form = new FormData();
   // Leave the original filename on the device.
   form.append('file', file, kind === 'restore' ? 'backup.json' : 'positions.csv');
+  if (kind === 'import' && review.choices) form.append('accountLabels', JSON.stringify(review.choices));
   const confirmed = kind === 'import' && review.missing ? '?confirmReplacement=yes' : '';
   const res = await fetch(BASE_URL + '/' + kind + confirmed, {
     method: 'POST', credentials: 'include', body: form,

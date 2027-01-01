@@ -3,7 +3,10 @@ import { formatCurrency } from './format.js';
 export { parseCsvLine } from '../../../server/csv.js';
 
 export function getHoldingKey(h) {
-  return `${h.symbol}:${h.accountName || ''}`;
+  // A ticker can contain a market prefix. Only the first literal colon
+  // separates the symbol from the name, even if the name has punctuation.
+  const symbol = /[%:]/.test(h.symbol) ? h.symbol.replaceAll('%', '%25').replaceAll(':', '%3A') : h.symbol;
+  return symbol + ':' + (h.accountName || '');
 }
 
 export function gainColor(pct) {
@@ -96,7 +99,7 @@ export function prepareHoldingsRows(holdings) {
   for (let i = 0; i < holdings.length; i++) {
     const h = holdings[i];
     totalValue += (h.currentValue || 0);
-    if (h.accountName) accountSet.add(h.accountName);
+    accountSet.add(h.accountName || '');
   }
 
   const rows = new Array(holdings.length);
@@ -120,13 +123,13 @@ export function prepareHoldingsRows(holdings) {
 
 export function filterAndSortHoldings(preparedRows, {
   query = '',
-  account = 'all',
+  account = null,
   sortKey = 'currentValue',
   sortAsc = false,
 } = {}) {
   const q = query.trim().toLowerCase();
   const hasQuery = q.length > 0;
-  const filterAccount = account && account !== 'all';
+  const filterAccount = account != null;
 
   let filtered;
   if (!hasQuery && !filterAccount) {

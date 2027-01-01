@@ -337,3 +337,17 @@ test('file submission requires a review, strips filenames and never retries or e
     globalThis.fetch = original;
   }
 });
+
+test('blank, literal all, and exchange-prefixed symbols keep separate filters and chart keys', () => {
+  const { rows, accounts } = prepareHoldingsRows([
+    { symbol: 'X:Y', accountName: 'all', currentValue: 3 },
+    { symbol: 'X', accountName: 'Y:all', currentValue: 2 },
+    { symbol: 'X%3AY', accountName: 'all', currentValue: 4 },
+    { symbol: 'X:Y', accountName: '', currentValue: 1 },
+  ]);
+  assert.deepEqual(accounts, ['', 'Y:all', 'all']);
+  assert.equal(new Set(rows.map(row => row.rowKey)).size, 4);
+  assert.equal(filterAndSortHoldings(rows, { account: '' }).length, 1);
+  assert.equal(filterAndSortHoldings(rows, { account: 'all' }).length, 2);
+  assert.equal(filterAndSortHoldings(rows).length, 4);
+});

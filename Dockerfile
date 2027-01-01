@@ -3,7 +3,7 @@ WORKDIR /src/client
 COPY client/package.json client/package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY client/ .
-COPY server/csv.js server/legacy.js server/preview.js server/package.json /src/server/
+COPY server/accounts.js server/csv.js server/legacy.js server/preview.js server/package.json /src/server/
 RUN npm run build
 
 FROM node:24-bookworm AS backend

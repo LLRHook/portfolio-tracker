@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { restartHistory } from '../utils/backups';
 import { formatCurrency } from '../utils/format';
+import AccountNames from './AccountNames';
 import { useToast } from './Toast';
 
 const labels = {
@@ -38,7 +39,7 @@ function Review({ preview }) {
           <table aria-label="Sample holdings" className="min-w-full text-left text-sm text-slate-300">
             <thead className="text-xs text-slate-400">
               <tr>
-                {['Symbol', 'Description', 'Quantity', 'Cost Basis'].map(label =>
+                {['Symbol', 'Account', 'Description', 'Quantity', 'Cost Basis'].map(label =>
                   <th className="px-3 py-2" key={label}>{label}</th>)}
               </tr>
             </thead>
@@ -46,6 +47,7 @@ function Review({ preview }) {
               {preview.rows.map((row, i) => (
                 <tr key={i}>
                   <td className="px-3 py-2 text-cyan-400">{row.symbol}</td>
+                  <td className="px-3 py-2">{row.accountName || 'Unnamed'}</td>
                   <td className="px-3 py-2">{row.description}</td>
                   <td className="px-3 py-2">{row.quantity}</td>
                   <td className="px-3 py-2">{row.costBasis == null ? 'Unknown' : formatCurrency(row.costBasis)}</td>
@@ -64,18 +66,20 @@ function Review({ preview }) {
 
 export default function CsvUpload({ restore, onSuccess, onBack, onRestore, hasHoldings }) {
   const [review, setReview] = useState(null);
-  const [file, setFile] = useState(null);
+  const [job, setJob] = useState(null);
+  const [naming, setNaming] = useState(null);
   const [saving, setSaving] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState(null);
-  const reading = Boolean(file && !review && !error);
-  const { addToast } = useToast();
+  const reading = Boolean(job && !review && !error);
+  const { addToast, clearSuccess } = useToast();
   const kind = restore ? 'restore' : 'import';
   const extension = restore ? '.json' : '.csv';
   const limit = restore ? 128 : 10;
 
   function discard() {
-    setFile(null);
+    setJob(null);
+    setNaming(null);
     setAccepted(false);
     setReview(null);
     setError(null);
@@ -85,21 +89,35 @@ export default function CsvUpload({ restore, onSuccess, onBack, onRestore, hasHo
     if (saving) return;
     discard();
     if (!file) return;
+    clearSuccess();
     if (!file.name.toLowerCase().endsWith(extension) || file.size > limit * 1024 * 1024) {
       setError({ message: 'Choose a ' + extension + ' file up to ' + limit + ' MiB.' });
       return;
     }
-    setFile(file);
+    setJob({ file });
+  }
+
+  function names(choices) {
+    const editing = naming;
+    discard();
+    setJob({ file: editing.file, choices, editing });
+  }
+
+  function cancelNames() {
+    const original = naming.original;
+    discard();
+    if (original) setReview(original);
   }
 
   useEffect(() => {
-    if (!file) return;
+    if (!job) return;
+    const { file, choices, editing } = job;
     const controller = new AbortController();
     let worker;
     function failed() {
       if (controller.signal.aborted) return;
       worker?.terminate();
-      setFile(null);
+      setJob(null);
       setError({ message: 'Could not load the preview. Check the local app and select the file again.' });
     }
     // Some WebKit versions cannot read File objects cloned to a worker.
@@ -112,17 +130,21 @@ export default function CsvUpload({ restore, onSuccess, onBack, onRestore, hasHo
       worker.onmessage = ({ data }) => {
         if (controller.signal.aborted) return;
         worker.terminate();
-        setFile(null);
-        if (data.error) setError(data.error);
+        setJob(null);
+        if (data.error?.code === 'ACCOUNT_LABELS') setNaming({ file, ...data.error });
+        else if (data.error && editing && !data.error.code) {
+          setNaming({ ...editing, message: data.error.message, choices });
+        }
+        else if (data.error) setError(data.error);
         else setReview({ file, preview: data.preview });
       };
-      worker.postMessage({ buffer, context, kind }, [buffer]);
+      worker.postMessage({ buffer, context, kind, choices }, [buffer]);
     }).catch(failed);
     return () => {
       controller.abort();
       worker?.terminate();
     };
-  }, [file, kind]);
+  }, [job, kind]);
 
   const replacing = review && (restore || Object.values(review.preview.before).some(n => n > 0));
   const ready = review && (!replacing || accepted) && !saving;
@@ -190,7 +212,15 @@ export default function CsvUpload({ restore, onSuccess, onBack, onRestore, hasHo
         {error?.code === 'OLDER_DATE' && !hasHoldings && (
           <button type="button" className={secondary} disabled={saving} onClick={reset}>Back up and reset history</button>
         )}
+        {naming && <AccountNames source={naming} onReview={names} onCancel={cancelNames} />}
         {review && <Review preview={review.preview} />}
+        {review?.preview.slots?.length > 0 && (
+          <button type="button" className={secondary} disabled={saving} onClick={() => {
+            setNaming({ file: review.file, original: review, ...review.preview });
+            setReview(null);
+            setAccepted(false);
+          }}>Edit account names</button>
+        )}
         {replacing && (
           <label className="flex items-start gap-2 text-sm text-slate-200">
             <input type="checkbox" data-testid="confirm-replacement" disabled={saving} checked={accepted}
@@ -208,11 +238,11 @@ export default function CsvUpload({ restore, onSuccess, onBack, onRestore, hasHo
           )}
           {review && (
             <button type="button" data-testid="apply-preview" onClick={apply} disabled={!ready}
-              className="flex-1 rounded-lg bg-cyan-600 px-4 py-3 text-sm font-medium text-white hover:bg-cyan-500 disabled:opacity-50">
+              className="flex-1 rounded-lg bg-cyan-300 px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-cyan-200 disabled:opacity-50">
               {saving ? 'Saving...' : restore ? 'Restore Backup' : 'Import ' + review.preview.after.holdings + ' Holdings'}
             </button>
           )}
-          {!restore && !hasHoldings && !reading && !review && (
+          {!restore && !hasHoldings && !reading && !review && !naming && (
             <button type="button" className={secondary} onClick={onRestore} disabled={saving}>Restore Backup</button>
           )}
         </div>

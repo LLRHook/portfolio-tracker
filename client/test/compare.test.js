@@ -16,7 +16,11 @@ test('separate same-name accounts across renames and lots, and never export iden
   assert.equal(a.rows[1].first.costCents, 2100);
   assert.deepEqual(a.totals, { first: 4000, second: 6500, change: 2500, added: 0, dropped: 0, shared: 2500, changed: 2 });
   assert.doesNotMatch(JSON.stringify(a), /X00011|Y00022|Personal|Alias/);
-  assert.equal(parseImport(first, '2026-05-01').holdings.length, 1, 'preserve saved import keys');
+  assert.throws(() => parseImport(first, '2026-05-01'), { code: 'ACCOUNT_LABELS' });
+  const choices = [{ row: 2, name: 'Primary' }, { row: 4, name: 'Second' }];
+  const saved = parseImport(first, '2026-05-01', { choices });
+  assert.deepEqual(saved.holdings.map(h => [h.quantity, h.accountName]), [[5, 'Primary'], [9, 'Second']]);
+  assert.doesNotMatch(JSON.stringify(saved), /X00011|Y00022/);
 });
 
 test('separate missing accounts and new positions without labeling them trades', () => {

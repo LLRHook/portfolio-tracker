@@ -19,7 +19,7 @@ export default function HoldingsTable({ holdings }) {
   const [sortKey, setSortKey] = useState('currentValue');
   const [sortAsc, setSortAsc] = useState(false);
   const [query, setQuery] = useState('');
-  const [account, setAccount] = useState('all');
+  const [chosenAccount, setAccount] = useState(null);
   const [page, setPage] = useState(1);
   const deferredQuery = useDeferredValue(query);
 
@@ -28,6 +28,7 @@ export default function HoldingsTable({ holdings }) {
     [holdings],
   );
 
+  const account = chosenAccount !== null && accounts.includes(chosenAccount) ? chosenAccount : null;
   const sorted = useMemo(
     () => filterAndSortHoldings(preparedRows, {
       query: deferredQuery,
@@ -53,7 +54,7 @@ export default function HoldingsTable({ holdings }) {
 
   const arrow = sortAsc ? ' \u25B2' : ' \u25BC';
   const showAccountBadge = accounts.length > 1;
-  const isFiltered = query.trim().length > 0 || account !== 'all';
+  const isFiltered = query.trim().length > 0 || account !== null;
 
   return (
     <div className="space-y-3 min-w-0">
@@ -69,21 +70,21 @@ export default function HoldingsTable({ holdings }) {
           />
           {accounts.length > 1 && (
             <select
-              value={account}
-              onChange={(e) => { setAccount(e.target.value); setPage(1); }}
+              value={account === null ? '' : 'name:' + account}
+              onChange={(e) => { setAccount(e.target.value ? e.target.value.slice(5) : null); setPage(1); }}
               aria-label="Filter by account"
               className="w-full sm:w-auto rounded-lg border border-white/10 bg-slate-900/90 px-3 py-1.5 text-sm text-slate-200 focus:border-cyan-500/50 focus:outline-none transition"
             >
-              <option value="all">All accounts ({accounts.length})</option>
+              <option value="">All accounts ({accounts.length})</option>
               {accounts.map((acc) => (
-                <option key={acc} value={acc}>{acc}</option>
+                <option key={acc} value={'name:' + acc}>{acc || '(unnamed)'}</option>
               ))}
             </select>
           )}
           {isFiltered && (
             <button
               type="button"
-              onClick={() => { setPage(1); setQuery(''); setAccount('all'); }}
+              onClick={() => { setPage(1); setQuery(''); setAccount(null); }}
               className="self-start sm:self-auto rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-slate-400 hover:text-white hover:bg-white/5 transition"
             >
               Reset
@@ -128,9 +129,9 @@ export default function HoldingsTable({ holdings }) {
                     <td className="whitespace-nowrap px-2.5 py-2.5 sm:px-4 sm:py-3 font-medium text-cyan-400">
                       <div className="flex items-center gap-1.5">
                         <span>{h.symbol}</span>
-                        {showAccountBadge && h.accountName && (
+                        {showAccountBadge && (
                           <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-normal text-slate-200">
-                            {h.accountName}
+                            {h.accountName || '(unnamed)'}
                           </span>
                         )}
                       </div>

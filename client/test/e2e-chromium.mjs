@@ -246,6 +246,31 @@ async function run() {
 
     const fileInput = page.locator('input[type="file"]');
     await fileInput.setInputFiles({
+      name: 'two-similar.csv', mimeType: 'text/csv',
+      buffer: Buffer.from('Account Number,Account Name,Symbol,Quantity,Current Value\n' +
+        'AB10001,Plan,ZED,3,12\nAB20002,Plan,ZED,5,40\nAB10001,Plan,ZED,4,16'),
+    });
+    const names = page.getByRole('form', { name: 'Account names' });
+    await names.waitFor();
+    assert.doesNotMatch(await names.innerText(), /AB10001|AB20002/);
+    assert.equal(await page.getByTestId('apply-preview').count(), 0);
+    const applyNames = names.getByRole('button', { name: 'Preview with names' });
+    assert(await applyNames.isDisabled());
+    await names.getByLabel('Record 2').fill('North');
+    await names.getByLabel('Record 3').fill('South');
+    await applyNames.click();
+    await page.getByRole('button', { name: 'Import 2 Holdings' }).waitFor();
+    const selected = await page.getByRole('table', { name: 'Sample holdings' }).innerText();
+    assert.match(selected, /North/);
+    assert.match(selected, /South/);
+    assert.doesNotMatch(selected, /AB10001|AB20002/);
+    await page.getByRole('button', { name: 'Edit account names' }).click();
+    assert.equal(await names.getByLabel('Record 2').inputValue(), 'North');
+    await names.getByRole('button', { name: 'Back to preview' }).click();
+    await page.getByTestId('cancel-preview').click();
+    assert.deepEqual(writes, []);
+
+    await fileInput.setInputFiles({
       name: 'synthetic-fidelity.csv',
       mimeType: 'text/csv',
       buffer: Buffer.from(SYNTHETIC_CSV, 'utf-8'),
@@ -311,7 +336,7 @@ async function run() {
     await page.getByText('Showing 4 of 4').waitFor();
 
     const accountSelect = page.getByLabel('Filter by account');
-    await accountSelect.selectOption('Roth IRA');
+    await accountSelect.selectOption({ label: 'Roth IRA' });
     await page.getByText('Showing 1 of 4').waitFor();
     assert.match(await page.locator('tbody').innerText(), /Roth IRA/);
 
