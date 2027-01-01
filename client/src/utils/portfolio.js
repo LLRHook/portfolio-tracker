@@ -381,7 +381,7 @@ export function computeDaySummary(portfolio = [], benchmark = []) {
 
 // Preview the same aggregate positions as the importer, without uploading anything.
 export function parseCsvPreview(text, maxPreviewRows = 10) {
-  const { holdings, snapshotDate } = parseFidelityCsv(text);
+  const { holdings, snapshotDate } = parseFidelityCsv(text, undefined, { previewOnly: true });
   return {
     totalCount: holdings.length,
     snapshotDate,

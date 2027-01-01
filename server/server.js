@@ -1,7 +1,9 @@
 import 'dotenv/config';
 import express from 'express';
+import compression from 'compression';
 import cors from 'cors';
 import session from 'express-session';
+import memoryStore from 'memorystore';
 import bcrypt from 'bcrypt';
 import multer from 'multer';
 import path from 'node:path';
@@ -13,6 +15,7 @@ import { decodeFile, parseImport, parseBackup } from './preview.js';
 import { alignBenchmarkSeries, computeHoldingMetrics } from './analytics.js';
 import * as defaultDb from './db.js';
 
+const SessionStore = memoryStore(session);
 const PORT = process.env.PORT || 34892;
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const MAX_BACKUP_BYTES = 128 * 1024 * 1024;
@@ -30,6 +33,8 @@ export function parseDateRange(range, now = new Date()) {
 export function createApp({
   store = defaultDb,
   quotes = { fetchSpyPriceOnDate, fetchSpyHistory },
+  benchmarkEnabled = process.env.BENCHMARK_MODE !== 'offline',
+  clientDir = process.env.CLIENT_DIST,
   now = () => new Date(),
 } = {}) {
   const app = express();
@@ -43,12 +48,25 @@ export function createApp({
     limits: { fileSize: MAX_BACKUP_BYTES, files: 1 },
   });
 
+  app.use(compression());
+  if (clientDir) {
+    const dist = path.resolve(clientDir);
+    app.use('/assets', express.static(path.join(dist, 'assets'), { immutable: true, maxAge: '1y' }));
+    app.use(express.static(dist, { setHeaders: (res) => res.set('Cache-Control', 'no-cache') }));
+  }
+  app.use('/api', (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
+
   app.use(cors({ origin: process.env.CLIENT_ORIGIN || 'http://localhost:34891', credentials: true }));
   app.use(express.json());
 
   // --- Session middleware ---
   app.use(session({
-    secret: process.env.SESSION_SECRET || 'dev-secret-change-me',
+    // This single-process app only needs a small, expiring local store.
+    store: new SessionStore({ max: 256, checkPeriod: 15 * 60 * 1000 }),
+    secret: process.env.SESSION_SECRET || randomUUID(),
     resave: false,
     saveUninitialized: false,
     cookie: {
@@ -208,7 +226,7 @@ export function createApp({
 
       let price = null;
       try {
-        price = await quotes.fetchSpyPriceOnDate(snapshotDate);
+        if (benchmarkEnabled) price = await quotes.fetchSpyPriceOnDate(snapshotDate);
       } catch {
         // Keep this import. The next priced day uses the previous priced basis.
       }
@@ -279,11 +297,15 @@ export function createApp({
   app.get('/api/holdings', (req, res) => {
     try {
       const userId = getUserId(req);
-      const rows = store.getHoldingsWithLatestPrices(userId);
-      if (rows.length === 0) {
-        return res.json([]);
+      const holdings = () => store.getHoldingsWithLatestPrices(userId).map(computeHoldingMetrics);
+      if (req.query.summary === '1') {
+        return res.json(store.db.transaction(() => ({
+          holdings: holdings(),
+          closedCount: store.countClosedPositions(userId),
+          benchmarkEnabled,
+        }))());
       }
-      res.json(rows.map(computeHoldingMetrics));
+      res.json(holdings());
     } catch (err) {
       console.error('Error fetching holdings:', err.message);
       res.status(500).json({ error: 'Failed to fetch holdings' });
@@ -312,8 +334,7 @@ export function createApp({
   app.get('/api/closed-positions', (req, res) => {
     try {
       const userId = getUserId(req);
-      const positions = store.getClosedPositions(userId);
-      res.json(positions.map(p => ({
+      const format = p => ({
         symbol: p.symbol,
         description: p.description,
         quantity: p.quantity,
@@ -321,7 +342,17 @@ export function createApp({
         lastPrice: p.last_price,
         closeDate: p.close_date,
         accountName: p.account_name || null,
-      })));
+      });
+      if (req.query.page == null && req.query.limit == null) {
+        return res.json(store.getClosedPositions(userId).map(format));
+      }
+      const { page = '1', limit = '50' } = req.query;
+      const positiveInt = value => typeof value === 'string' && /^[1-9]\d{0,8}$/.test(value);
+      if (!positiveInt(page) || !positiveInt(limit) || Number(limit) > 100) {
+        return res.status(400).json({ error: 'Use a positive page number and a limit from 1 to 100.' });
+      }
+      const result = store.closedPage(userId, Number(page), Number(limit));
+      res.json({ ...result, positions: result.positions.map(format) });
     } catch (err) {
       console.error('Error fetching closed positions:', err.message);
       res.status(500).json({ error: 'Failed to fetch closed positions' });
@@ -375,6 +406,7 @@ export function createApp({
       if (err instanceof defaultDb.BackupFormatError || err instanceof CsvInputError) {
         return res.status(400).json({ error: err.message });
       }
+      console.error('Restore failed', err.code || err.name);
       res.status(500).json({ error: 'Failed to restore backup' });
     }
   });
@@ -397,7 +429,7 @@ export function createApp({
 
     let benchmark = [];
     try {
-      if (rows.length > 0) {
+      if (benchmarkEnabled && rows.length > 0) {
         const spyStart = rows[0].snapshot_date;
         const spyHistory = await quotes.fetchSpyHistory(spyStart, endDate);
         benchmark = alignBenchmarkSeries(spyHistory, rows);

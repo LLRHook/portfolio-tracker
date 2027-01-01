@@ -396,3 +396,100 @@ test('a JSON backup larger than the CSV upload limit can be restored', async () 
     assert.equal(restore.status, 200);
   } finally { await srv.close(); store.close(); }
 });
+
+
+test('read one page of closed holdings in stable order without changing the full list or backup', async () => {
+  const store = createDb(':memory:');
+  const srv = await startTestServer(createApp({ store, benchmarkEnabled: false }));
+  const get = path => fetch(srv.baseUrl + '/api/' + path);
+  try {
+    const empty = await get('closed-positions?page=3').then(r => r.json());
+    assert.deepEqual(empty, { total: 0, limit: 50, page: 1, positions: [] });
+    const add = (user, i) => store.insertClosedPosition(user, {
+      symbol: 'SYN' + (i % 3), account_name: 'Test ' + String(i).padStart(3, '0'),
+      quantity: i + 1, close_date: '2026-03-' + (10 + i % 4),
+    });
+    store.db.transaction(() => {
+      for (let i = 102; i >= 0; i--) add('admin', i);
+      add('other-profile', 111);
+    })();
+    const plan = store.db.prepare('EXPLAIN QUERY PLAN SELECT * FROM closed_positions WHERE user_id = ? ORDER BY close_date DESC, symbol, account_name LIMIT ? OFFSET ?')
+      .all('admin', 50, 50).map(r => r.detail).join(' ');
+    assert.match(plan, /idx_closed_user_date_symbol_account/);
+    assert.doesNotMatch(plan, /TEMP B-TREE/);
+    assert.deepEqual(await get('holdings').then(r => r.json()), []);
+    const res = await get('holdings?summary=1');
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await res.json(), { holdings: [], closedCount: 103, benchmarkEnabled: false });
+    const rows = [];
+    for (const requested of [1, 2, 99]) {
+      const { positions, page, limit, total } = await get('closed-positions?page=' + requested + '&limit=50').then(r => r.json());
+      assert.deepEqual([page, limit, total], [Math.min(3, requested), 50, 103]);
+      assert.equal(positions.length, page === 3 ? 3 : 50);
+      rows.push(...positions);
+    }
+    assert.equal(new Set(rows.map(p => p.accountName)).size, 103);
+    assert.deepEqual(rows, await get('closed-positions').then(r => r.json()));
+    assert.equal((await get('backup').then(r => r.json())).closedPositions.length, 103);
+    for (const query of ['page=0', 'page=-1', 'page=2.1', 'page=2&page=1', 'limit=', 'limit=101', 'page=1000000000']) {
+      assert.equal((await get('closed-positions?' + query)).status, 400);
+    }
+  } finally {
+    await srv.close();
+    store.close();
+  }
+});
+
+test('offline mode imports and plots snapshots without contacting a quote service', async () => {
+  const store = createDb(':memory:');
+  const calls = [];
+  const srv = await startTestServer(createApp({
+    store, benchmarkEnabled: false, now: () => new Date('2026-03-26T15:00:00Z'),
+    quotes: {
+      fetchSpyPriceOnDate: day => calls.push(day),
+      fetchSpyHistory: day => calls.push(day),
+    },
+  }));
+  try {
+    for (const day of [24, 25]) {
+      const csv = [
+        'Account Number,Account Name,Symbol,Description,Quantity,Last Price,Current Value,Average Cost Basis',
+        'SYN123,Demo,SYN,Demo item,1,120,120,100',
+        '"Date downloaded Mar-' + day + '-2026"',
+      ].join('\n');
+      const res = await fetch(srv.baseUrl + '/api/import', { method: 'POST', body: makeCsvMultipart('example.csv', csv) });
+      const imported = await res.json();
+      assert.equal(res.status, 200, JSON.stringify(imported));
+      assert.equal(imported.spyShares, 0);
+    }
+    const summary = await fetch(srv.baseUrl + '/api/holdings?summary=1').then(r => r.json());
+    assert.equal(summary.holdings.length, 1);
+    assert.equal(summary.benchmarkEnabled, false);
+    const history = await fetch(srv.baseUrl + '/api/history?range=all').then(r => r.json());
+    assert.equal(history.portfolio.length, 2);
+    assert.deepEqual(history.benchmark, []);
+    assert.deepEqual(calls, []);
+  } finally {
+    await srv.close();
+    store.close();
+  }
+});
+
+test('reject broken priced rows around comma-separated footers and keep unknown prices distinct from zero', () => {
+  const header = 'Account Number,Account Name,Symbol,Quantity,Last Price,Current Value';
+  const good = 'F1,Demo,A,2,10,20';
+  const disclaimer = 'This positions export is informational, check the date, values can change.';
+  const read = (...rows) => parseFidelityCsv([header, ...rows].join('\n')).holdings;
+  assert.deepEqual(read(good, disclaimer), read(good));
+  for (const row of ['F1,Demo,B,0,10,20', 'F1,Demo,B,,10,20', 'F1,Demo,B,2,10,', 'F1,Demo,B,2,10']) {
+    assert.throws(() => read(good, disclaimer, row), /row 4/);
+    assert.throws(() => read(good, row, disclaimer), /row 3/);
+  }
+  assert.equal(read('F1,Demo,B,1,0,0')[0].currentPrice, 0);
+  const unquoted = parseFidelityCsv('Account Number,Symbol,Quantity,Current Value\nF1,D,2,5').holdings[0];
+  assert.equal(unquoted.currentPrice, null);
+  assert.equal(unquoted.currentValue, 5);
+  assert.equal(read('F1,Demo,CASH**,1,--,300')[0].costBasis, 300);
+  assert.equal(read('F1,Demo,B,1,--,300')[0].costBasis, null);
+  assert.equal(read(good, 'F1,Demo,A,1,--,300')[0].currentPrice, null);
+});

@@ -1,4 +1,7 @@
-node_modules
-*.db
-data
+**
+!*.js
+!package.json
+!package-lock.json
+
 .env
+**/.env*

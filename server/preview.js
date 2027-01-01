@@ -11,9 +11,9 @@ export function decodeFile(buffer) {
   }
 }
 
-export function parseImport(text, today) {
+export function parseImport(text, today, options) {
   if (text.includes('\0')) throw new CsvInputError('Choose a UTF-8 positions CSV.');
-  const parsed = parseFidelityCsv(text, today);
+  const parsed = parseFidelityCsv(text, options?.accountAlias ? null : today, options);
   const { holdings, snapshotDate } = parsed;
   if (!holdings.length) {
     throw new CsvInputError('No valid holdings found. Check for Account Number and Symbol columns and at least one position.');

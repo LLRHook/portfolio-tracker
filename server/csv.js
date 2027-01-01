@@ -134,12 +134,12 @@ function amount(field, column, record) {
   const value = Number(str);
   const numeric = field.replace(/^\((.+)\)$/, '$1').replace(/^(?:\$[+-]?|[+-]\$?)/, '').replace(/%$/, '');
   if (!Number.isFinite(value) || !/^(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)$/.test(numeric)) {
-    throw new CsvInputError('Check ' + column + ' in CSV record ' + record + '. Use a number, a blank or --.');
+    throw new CsvInputError('Check ' + column + ' in CSV row ' + record + '. Use a number, a blank or --.');
   }
   return value;
 }
 
-export function parseFidelityCsv(text, fallbackDate = snapshotDay()) {
+export function parseFidelityCsv(text, fallbackDate = snapshotDay(), { accountAlias, previewOnly = false } = {}) {
   const lines = typeof text === 'string' ? records(text.replace(/^\uFEFF/, '')) : [];
   const snapshotDate = extractSnapshotDate(lines, fallbackDate);
   if (lines.length < 2) return { holdings: [], snapshotDate };
@@ -155,30 +155,36 @@ export function parseFidelityCsv(text, fallbackDate = snapshotDay()) {
   const change = headers.indexOf('last price change');
   const avg = headers.indexOf('average cost basis');
   const total = headers.indexOf('cost basis total');
-  if (account < 0 || ticker < 0) return { holdings: [], snapshotDate };
+  // A read-only column sample may omit market values, unlike saved snapshots.
+  if (previewOnly && (account < 0 || ticker < 0 || shares < 0)) return { holdings: [], snapshotDate };
+  if (account < 0 || ticker < 0 || shares < 0 || (!previewOnly && value < 0 && price < 0)) {
+    throw new CsvInputError('No valid holdings found. Check the Account Number, Symbol, Quantity and Current Value or Last Price columns.');
+  }
 
   const required = headers.filter(h => h && ['account number', 'account name', 'symbol', 'quantity',
     'last price', 'last price change', 'average cost basis', 'cost basis total'].includes(h));
   if (new Set(required).size !== required.length || headers.filter(h => h.includes('current value')).length > 1) {
-    throw new CsvInputError('Duplicate CSV columns. Choose the original positions export.');
+    throw new CsvInputError('Duplicate column in the CSV header. Choose the original positions export.');
   }
   const lots = new Map();
   for (let i = 1; i < lines.length; i++) {
     const row = parseCsvLine(lines[i]);
-    if (row.every(field => !field) || /^(?:Date downloaded\b|The data and information\b|\*\*)/i.test(row[0])) continue;
+    if (row.every(field => !field) || /^(?:Date downloaded\b|The data and information\b|This\b.{0,120}\bexport\b.{0,120}\binformational\b|\*\*)/i.test(row[0])) continue;
     if (!VALID_ACCOUNT_RE.test(row[account] || '')) {
       if (row.length === 1 && /^\s*"/.test(lines[i])) continue; // Quoted export disclaimer
-      throw new CsvInputError('Check the account number in CSV record ' + (i + 1) + '. Use the original positions export.');
+      throw new CsvInputError('Check the account number in CSV row ' + (i + 1) + '. Use the original positions export.');
     }
     if (row[ticker]?.startsWith('**')) continue;
     if (row.length !== headers.length) {
-      throw new CsvInputError('CSV record ' + (i + 1) + ' has the wrong column count. Check commas and quotes.');
+      throw new CsvInputError('Wrong column count in CSV row ' + (i + 1) + '. Check commas and quotes.');
     }
     const symbol = (row[ticker] || '').replace(/\*+$/, '');
     if (!symbol || symbol.toLowerCase() === 'symbol') {
-      throw new CsvInputError('Missing symbol in CSV record ' + (i + 1) + '. Check the positions export.');
+      throw new CsvInputError('Missing symbol in CSV row ' + (i + 1) + '. Check the positions export.');
     }
-    const accountName = row[name] || null;
+    // The offline comparator uses per-run aliases so two accounts with
+    // the same display name stay distinct. Saved imports keep their old keys.
+    const accountName = accountAlias ? accountAlias(row[account]) : row[name] || null;
     const number = (index, label) => amount(row[index], label, i + 1);
     const currentValue = number(value, 'current value');
     const qty = number(shares, 'quantity');
@@ -186,9 +192,15 @@ export function parseFidelityCsv(text, fallbackDate = snapshotDay()) {
     const average = number(avg, 'average cost basis');
     const basisTotal = number(total, 'cost basis total');
     const priceChange = number(change, 'last price change');
-    const cash = qty == null || qty === 0;
+    if (value >= 0 && currentValue == null) {
+      throw new CsvInputError('CSV row ' + (i + 1) + ' has missing values. Check the current value.');
+    }
+    if ((qty == null || qty === 0) && quoted != null) {
+      throw new CsvInputError('Missing or zero quantity for a quoted position in CSV row ' + (i + 1) + '.');
+    }
+    const cash = qty == null || qty === 0 || (quoted == null && row[ticker].endsWith('**'));
     if (cash && currentValue == null) {
-      throw new CsvInputError('Missing quantity and value in CSV record ' + (i + 1) + '. Check the positions export.');
+      throw new CsvInputError('Missing quantity and value in CSV row ' + (i + 1) + '. Check the positions export.');
     }
     if (cash && !currentValue) continue;
 
@@ -206,11 +218,14 @@ export function parseFidelityCsv(text, fallbackDate = snapshotDay()) {
     const existing = lots.get(key);
     if (!existing) {
       lots.set(key, { symbol, description: row[description] || null, accountName,
-        cash, quantity, cost, currentValue: valueTotal, currentPrice, lastPriceChange });
+        cash, quantity, cost, currentValue: valueTotal, currentPrice: !cash && quoted == null ? null : currentPrice, lastPriceChange });
       continue;
     }
     if (cash !== existing.cash) throw new CsvInputError('A position mixes cash and share quantities.');
-    if (!cash) existing.quantity += quantity;
+    if (!cash) {
+      existing.quantity += quantity;
+      if (quoted == null) existing.currentPrice = null;
+    }
     // Never infer the cost of unknown lots from a partial weighted average.
     existing.cost = existing.cost == null || cost == null ? null : existing.cost + cost;
     if ((existing.currentValue == null) !== (valueTotal == null)) {
@@ -223,7 +238,11 @@ export function parseFidelityCsv(text, fallbackDate = snapshotDay()) {
   for (const { cost, cash, ...entry } of lots.values()) {
     if (!entry.quantity) throw new CsvInputError('A position has offsetting quantities. Review it before import.');
     entry.costBasis = cost == null ? null : cost / entry.quantity;
-    if (entry.currentValue != null) entry.currentPrice = entry.currentValue / entry.quantity;
+    // Keep a missing quote distinct from zero, even across duplicate lots.
+    if (entry.currentValue != null && entry.currentPrice != null) {
+      entry.currentPrice = entry.currentValue / entry.quantity;
+    }
+    if (accountAlias && cash) entry.valueOnly = true;
     holdings.push(entry);
   }
   return { holdings, snapshotDate };

@@ -145,6 +145,8 @@ export function createDb(dbPath) {
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_snapshots_user_symbol_date
       ON snapshots(user_id, symbol, snapshot_date);
+    CREATE INDEX IF NOT EXISTS idx_closed_user_date_symbol_account
+      ON closed_positions(user_id, close_date DESC, symbol, account_name);
   `);
 
   // --- Prepared statements ---
@@ -253,9 +255,10 @@ export function createDb(dbPath) {
       last_price = excluded.last_price
   `);
 
-  const getClosedPositionsStmt = db.prepare(
-    'SELECT * FROM closed_positions WHERE user_id = ? ORDER BY close_date DESC, symbol'
-  );
+  const closedSql = 'SELECT * FROM closed_positions WHERE user_id = ? ORDER BY close_date DESC, symbol, account_name';
+  const getClosedPositionsStmt = db.prepare(closedSql);
+  const closedPageStmt = db.prepare(closedSql + ' LIMIT ? OFFSET ?');
+  const closedCountStmt = db.prepare('SELECT count(*) FROM closed_positions WHERE user_id = ?').pluck();
 
   const deleteClosedPositionsStmt = db.prepare(
     'DELETE FROM closed_positions WHERE user_id = ?'
@@ -373,6 +376,17 @@ export function createDb(dbPath) {
     return getClosedPositionsStmt.all(userId);
   }
 
+  function countClosedPositions(userId) {
+    return closedCountStmt.get(userId);
+  }
+
+  const closedPage = db.transaction((userId, requested, limit) => {
+    const total = countClosedPositions(userId);
+    const page = Math.min(requested, Math.max(1, Math.ceil(total / limit)));
+    const positions = closedPageStmt.all(userId, limit, (page - 1) * limit);
+    return { positions, page, limit, total };
+  });
+
   function deleteClosedPositions(userId) {
     deleteClosedPositionsStmt.run(userId);
   }
@@ -448,6 +462,8 @@ export function createDb(dbPath) {
     restorePrepared,
     insertClosedPosition,
     getClosedPositions,
+    countClosedPositions,
+    closedPage,
     deleteClosedPositions,
     close: () => db.close(),
   };
@@ -490,4 +506,6 @@ export const restorePrepared = (...args) => getDefaultStore().restorePrepared(..
 export const restoreUserData = (...args) => getDefaultStore().restoreUserData(...args);
 export const insertClosedPosition = (...args) => getDefaultStore().insertClosedPosition(...args);
 export const getClosedPositions = (...args) => getDefaultStore().getClosedPositions(...args);
+export const closedPage = (...args) => getDefaultStore().closedPage(...args);
+export const countClosedPositions = (...args) => getDefaultStore().countClosedPositions(...args);
 export const deleteClosedPositions = (...args) => getDefaultStore().deleteClosedPositions(...args);
