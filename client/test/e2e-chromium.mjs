@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(__dirname, '../dist');
@@ -108,6 +108,34 @@ const SYNTHETIC_HISTORY = {
   ],
 };
 
+async function compareOffline(browser) {
+  const context = await browser.newContext({ offline: true, viewport: { width: 320, height: 780 } });
+  try {
+    const page = await context.newPage();
+    const external = [];
+    page.on('request', req => { if (/^https?:/.test(req.url())) external.push(req.url()); });
+    await page.goto(pathToFileURL(path.join(distDir, 'compare.html')).href);
+    await page.getByRole('button', { name: 'Try a sample' }).click();
+    await page.locator('#results').waitFor();
+    assert.equal(await page.locator('#delta').innerText(), '+$415.00');
+    await page.getByRole('searchbox').fill('NORTH');
+    assert.equal(await page.locator('#list details').count(), 2);
+    await page.getByRole('combobox', { name: 'Account', exact: true }).selectOption('Account 1');
+    assert.equal(await page.locator('#list details').count(), 1);
+    await page.locator('#list summary').press('Enter');
+    assert.match(await page.getByRole('table').innerText(), /\$1,980.00/);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.locator('#swap').click();
+    await page.locator('#warning').waitFor();
+    assert.equal(await page.locator('#delta').innerText(), '-$415.00');
+    await page.locator('#reset').click();
+    assert.equal(await page.locator('#list').innerText(), '');
+    assert.deepEqual(external, []);
+  } finally {
+    await context.close();
+  }
+}
+
 async function run() {
   const { chromium } = loadPlaywright();
   const staticSrv = await startStaticServer(distDir);
@@ -115,6 +143,7 @@ async function run() {
 
   try {
     browser = await chromium.launch({ headless: true });
+    await compareOffline(browser);
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();
 
@@ -129,6 +158,7 @@ async function run() {
     const writes = [];
     const previewRequests = [];
     const chartRequests = [];
+    const closedRequests = [];
     const backupFile = {
       name: 'PRIVATE.json', mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify({
@@ -153,7 +183,7 @@ async function run() {
         return;
       }
 
-      if (url.pathname.includes('/assets/recharts-')) chartRequests.push(url.pathname);
+      if (url.pathname.includes('/assets/HistoryChart-')) chartRequests.push(url.pathname);
       if (!url.pathname.startsWith('/api/')) {
         await route.continue();
         return;
@@ -187,11 +217,12 @@ async function run() {
         return json(200, { restored: true, holdings: 1, snapshots: 1, dailyTotals: 1, closedPositions: 0 });
       }
       if (url.pathname === '/api/holdings' && req.method() === 'GET') {
-        if (restored) return json(200, [{ symbol: 'MOCK', quantity: 2, currentPrice: 2, currentValue: 4, costBasis: 1 }]);
-        return json(200, imported ? SYNTHETIC_HOLDINGS : []);
+        const holdings = restored ? [{ symbol: 'MOCK', quantity: 2, currentPrice: 2, currentValue: 4, costBasis: 1 }] : imported ? SYNTHETIC_HOLDINGS : [];
+        return json(200, { holdings, closedCount: imported && !restored ? 1 : 0, benchmarkEnabled: true });
       }
       if (url.pathname === '/api/closed-positions' && req.method() === 'GET') {
-        return json(200, imported && !restored ? SYNTHETIC_CLOSED : []);
+        closedRequests.push(url.searchParams.get('page'));
+        return json(200, { page: 1, positions: SYNTHETIC_CLOSED, limit: 50, total: 1 });
       }
       if (url.pathname === '/api/import' && req.method() === 'POST') {
         imported = true;
@@ -223,7 +254,7 @@ async function run() {
     await page.getByRole('button', { name: 'Import 4 Holdings' }).waitFor();
     const previewText = await page.getByRole('table', { name: 'Sample holdings' }).innerText();
     assert.deepEqual(writes, []);
-    assert.deepEqual(chartRequests, [], 'import must not download the chart vendor chunk');
+    assert.deepEqual(chartRequests, [], 'import must not download history charts');
     assert.deepEqual(await page.getByTestId('count-holdings').locator('td').allTextContents(), ['0', '4']);
     assert.match(previewText, /SYN1/, 'preview should display SYN1');
     assert.match(previewText, /SYNTHETIC ONE, INC/, 'preview should preserve quoted comma in description');
@@ -256,7 +287,7 @@ async function run() {
     historyRequests.length = 0;
     await page.reload({ waitUntil: 'networkidle' });
     await page.getByRole('heading', { name: 'Portfolio Tracker' }).waitFor();
-    await page.getByText('$4,500.00').waitFor();
+    await page.getByText('$4,500.00', { exact: true }).waitFor();
     await page.getByRole('heading', { name: 'Portfolio Performance' }).waitFor();
     await page.waitForTimeout(200);
     assert.equal(historyRequests.filter(r => r === '1m').length, 1, 'reload should also deduplicate /api/history?range=1m to 1 call');
@@ -285,12 +316,16 @@ async function run() {
     assert.match(await page.locator('tbody').innerText(), /Roth IRA/);
 
     await page.getByRole('button', { name: 'Reset', exact: true }).click();
-    await page.getByRole('columnheader', { name: /Symbol/ }).click();
+    const bySymbol = page.getByRole('columnheader', { name: /Symbol/ });
+    await bySymbol.getByRole('button').press('Enter');
+    assert.equal(await bySymbol.getAttribute('aria-sort'), 'descending');
     assert.equal(await page.locator('tbody tr').count(), 4);
 
     // Closed positions expands in a single click (no double collapsible)
+    assert.deepEqual(closedRequests, []);
     await page.getByRole('button', { name: /Closed Positions\s*1/ }).click();
     await page.getByText('SYNOLD').waitFor();
+    assert.deepEqual(closedRequests, ['1']);
 
     // 4. Error state & recovery workflow
     fail3mHistory = true;
@@ -302,7 +337,14 @@ async function run() {
 
     fail3mHistory = false;
     await retryBtn.click();
-    await perfCard.locator('.recharts-wrapper').waitFor();
+    const chart = perfCard.getByRole('slider', { name: 'Portfolio Performance history' });
+    await chart.waitFor();
+    await chart.press('Home');
+    assert.match(await chart.getAttribute('aria-valuetext'), /2026-03-23, Portfolio \$4,300\.00/);
+    await chart.press('ArrowRight');
+    assert.match(await chart.getAttribute('aria-valuetext'), /2026-03-24, Portfolio \$4,410\.00/);
+    await chart.press('End');
+    assert.equal(await chart.getAttribute('aria-valuenow'), '3');
 
     // Invalid CSV preview error state + Back to Dashboard recovery
     await page.getByRole('button', { name: 'Import CSV' }).click();
@@ -427,7 +469,7 @@ async function run() {
 
     console.log(JSON.stringify({
       status: 'PASS',
-      workflows: ['import-preview', 'deduplicated-history', 'reload', 'filtering-sorting', 'error-recovery', 'mobile-375px',
+      workflows: ['offline-comparison', 'import-preview', 'deduplicated-history', 'reload', 'filtering-sorting', 'error-recovery', 'mobile-375px',
         'local-replacement-review', 'cancel-pending-preview', 'cancel-import-and-restore', 'invalid-backup', 'confirm-restore'],
       readOnlyRequests: previewRequests.length,
       confirmedWrites: writes.length,

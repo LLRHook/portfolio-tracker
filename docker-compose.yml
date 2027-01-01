@@ -8,11 +8,12 @@ services:
       - LISTEN_HOST=0.0.0.0
       - PORT=${SERVER_PORT:-34892}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY}
-      - SESSION_SECRET=${SESSION_SECRET:-change-me-in-production}
+      - SESSION_SECRET=${SESSION_SECRET:-}
+      - BENCHMARK_MODE=${BENCHMARK_MODE:-online}
       - CLIENT_ORIGIN=http://localhost:${CLIENT_PORT:-34891}
     volumes:
       - ./server:/app
-      - server_node_modules:/app/node_modules
+      - server_dependencies_node24:/app/node_modules
       - server_data:/app/data
     restart: unless-stopped
 
@@ -32,11 +33,11 @@ services:
       - ./server/csv.js:/server/csv.js:ro
       - ./server/legacy.js:/server/legacy.js:ro
       - ./server/preview.js:/server/preview.js:ro
-      - client_node_modules:/app/node_modules
+      - client_dependencies_node24:/app/node_modules
     depends_on:
       - server
 
 volumes:
-  server_node_modules:
-  client_node_modules:
+  server_dependencies_node24:
+  client_dependencies_node24:
   server_data:

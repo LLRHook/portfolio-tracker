@@ -34,7 +34,7 @@ function Review({ preview }) {
         {preview.warnings.map(warning => <li key={warning}>{warning}</li>)}
       </ul>
       {preview.rows && (
-        <div className="overflow-x-auto rounded-lg border border-white/10">
+        <div tabIndex={0} role="region" aria-label="Preview rows" className="overflow-x-auto rounded-lg border border-white/10">
           <table aria-label="Sample holdings" className="min-w-full text-left text-sm text-slate-300">
             <thead className="text-xs text-slate-400">
               <tr>
@@ -102,7 +102,9 @@ export default function CsvUpload({ restore, onSuccess, onBack, onRestore, hasHo
       setFile(null);
       setError({ message: 'Could not load the preview. Check the local app and select the file again.' });
     }
-    api.previewContext(kind, controller.signal).then(context => {
+    // Some WebKit versions cannot read File objects cloned to a worker.
+    // Read bytes asynchronously here and transfer ownership without a copy.
+    Promise.all([api.previewContext(kind, controller.signal), file.arrayBuffer()]).then(([context, buffer]) => {
       if (controller.signal.aborted) return;
       if (!context?.revision || !context.counts) return failed();
       worker = new Worker(new URL('../utils/preview.worker.js', import.meta.url), { type: 'module' });
@@ -114,7 +116,7 @@ export default function CsvUpload({ restore, onSuccess, onBack, onRestore, hasHo
         if (data.error) setError(data.error);
         else setReview({ file, preview: data.preview });
       };
-      worker.postMessage({ file, context, kind });
+      worker.postMessage({ buffer, context, kind }, [buffer]);
     }).catch(failed);
     return () => {
       controller.abort();
@@ -196,6 +198,9 @@ export default function CsvUpload({ restore, onSuccess, onBack, onRestore, hasHo
             {restore ? 'Replace my entire portfolio and history with this backup.' : 'Replace current holdings and any snapshot for this date.'}
           </label>
         )}
+        <a className="block w-fit text-sm text-cyan-300 underline underline-offset-4" href="/compare.html" target="_blank" rel="noopener">
+          Compare two CSVs offline ↗
+        </a>
         <div className="flex flex-wrap gap-2">
           {(reading || review) && (
             <button type="button" data-testid="cancel-preview" disabled={saving} className={secondary}

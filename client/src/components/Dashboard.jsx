@@ -9,8 +9,7 @@ import HoldingsTable from './HoldingsTable';
 import AllocationChart from './AllocationChart';
 import ClosedPositions from './ClosedPositions';
 
-const PerformanceChart = lazy(() => import('./PerformanceChart'));
-const AlphaChart = lazy(() => import('./AlphaChart'));
+const HistoryChart = lazy(() => import('./HistoryChart'));
 
 function ChartFallback({ title, compact }) {
   return (
@@ -32,6 +31,7 @@ function CollapsibleSection({ title, count, children }) {
   return (
     <div className="glass rounded-xl">
       <button
+        aria-expanded={open}
         onClick={() => setOpen(!open)}
         className="flex w-full items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-300 hover:text-white transition"
       >
@@ -53,7 +53,8 @@ function CollapsibleSection({ title, count, children }) {
 
 export default function Dashboard({
   holdings,
-  closedPositions,
+  closedCount,
+  benchmarkEnabled,
   onImportCsv,
   onRestore,
   onClearHoldings,
@@ -63,7 +64,7 @@ export default function Dashboard({
   const [summary, setSummary] = useState(null);
   const { addToast } = useToast();
 
-  // Reuse the same '1m' range as PerformanceChart and AlphaChart so all three
+  // Reuse the same '1m' range as both history charts so all three
   // share a single deduplicated /api/history request on Dashboard mount.
   useEffect(() => {
     let cancelled = false;
@@ -126,6 +127,9 @@ export default function Dashboard({
             <h1 className="truncate text-base font-bold text-white">Portfolio Tracker</h1>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <a href="/compare.html" target="_blank" rel="noopener" className={btnClass('border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/20')}>
+              Compare two CSVs ↗
+            </a>
             <button onClick={onImportCsv} className={btnClass('border-cyan-500/30 bg-cyan-500/10 text-cyan-400 hover:bg-cyan-500/20')}>
               Import CSV
             </button>
@@ -160,12 +164,12 @@ export default function Dashboard({
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
           <ErrorBoundary>
             <Suspense fallback={<ChartFallback title="Portfolio Performance" compact />}>
-              <PerformanceChart compact />
+              <HistoryChart />
             </Suspense>
           </ErrorBoundary>
           <ErrorBoundary>
-            <Suspense fallback={<ChartFallback title="Daily Alpha vs S&P 500" compact />}>
-              <AlphaChart compact />
+            <Suspense fallback={<ChartFallback title={benchmarkEnabled ? 'Daily Alpha vs S&P 500' : 'Value changes'} compact />}>
+              <HistoryChart kind={benchmarkEnabled ? 'alpha' : 'offline'} />
             </Suspense>
           </ErrorBoundary>
           <ErrorBoundary>
@@ -179,9 +183,9 @@ export default function Dashboard({
           </ErrorBoundary>
         </CollapsibleSection>
 
-        <CollapsibleSection title="Closed Positions" count={closedPositions?.length}>
+        <CollapsibleSection title="Closed Positions" count={closedCount}>
           <ErrorBoundary>
-            <ClosedPositions positions={closedPositions} />
+            <ClosedPositions />
           </ErrorBoundary>
         </CollapsibleSection>
       </main>

@@ -2,10 +2,28 @@
 
 A self-hosted, single-user dashboard for snapshots from Fidelity positions CSVs. Compare saved days, review allocations, and filter holdings. The app uses the values in the imported file and can fetch a comparison series. It does not place orders.
 
-![Node.js](https://img.shields.io/badge/Node.js-22-green)
+![Node.js](https://img.shields.io/badge/Node.js-24-green)
 ![React](https://img.shields.io/badge/React-19-blue)
 ![Docker](https://img.shields.io/badge/Docker-ready-blue)
 ![License](https://img.shields.io/badge/License-MIT-yellow)
+
+## Compare two exports without installing the dashboard
+
+Open **Compare two CSVs** from the import screen or dashboard. The comparison runs in a separate tab, works offline and never submits either file. To make a standalone copy using Node 24, run the following from the repository root.
+
+```bash
+npm --prefix client ci --ignore-scripts
+npm --prefix client run compare
+```
+
+Open `client/public/compare.html` directly, even on a machine without Node. Use **Try a sample** to see fictional exports that add up to a $415 difference.
+
+1. Choose two original UTF-8 positions CSVs with the same currency, up to 10 MiB each. The first is the starting point. Review any missing dates or accounts. Swap the files if needed.
+2. Check the change for positions in both files and the amounts present in only one. Missing positions count as zero for this arithmetic. A change in value can reflect transfers or an incomplete statement. It does not establish a trade or investment return.
+3. Filter by account, symbol or change. Expand a position for quantity, value and total cost. The cards stay tied to the complete files. The subtotal follows your filters.
+4. **Save comparison JSON** includes all rows, account aliases, symbols, quantities and amounts in cents. Keep it private. **Clear files** forgets the tab’s selections and results. It leaves your original files and downloads alone.
+
+The comparison uses the account number **only in the local worker** to match symbols across files. This keeps same-name accounts distinct. Aliases start at Account 1 in order of appearance. Saved imports keep their existing display-name grouping. Use unique account names before saving. This tool handles USD amounts and rounds grouped values to cents.
 
 ## Features
 
@@ -19,43 +37,37 @@ A self-hosted, single-user dashboard for snapshots from Fidelity positions CSVs.
 
 | Layer | Tech |
 |-------|------|
-| Frontend | React 19, Vite, Tailwind CSS v4, Recharts |
+| Frontend | React 19, Vite, Tailwind CSS v4, SVG |
 | Backend | Express 5, better-sqlite3 |
 | Local mode | Personal profile on loopback |
-| Infra | Docker Compose, Node 22 |
+| Infra | Docker Compose, Node 24 |
 
-## Quick Start (Docker)
+## Run the packaged dashboard
+
+The packaged version serves the dashboard and API together on loopback. It starts with an empty, project-specific SQLite volume and does not contact a quote provider. Use this version for local, offline snapshot history.
 
 ```bash
-# Clone the repo
-git clone https://github.com/LLRHook/portfolio-tracker.git
-cd portfolio-tracker
-
-# Create your env file
-cp .env.example .env
-
-# Start everything
-docker compose up --build
+docker compose -f compose.packaged.yml up --build -d --wait
 ```
 
-Open **http://localhost:34891** to see your local profile.
+Open **http://127.0.0.1:34893**. Set `TRACKER_PORT` to change the host port. To stop without deleting the named volume, run `docker compose -f compose.packaged.yml down`.
 
-## Quick Start (Local)
+**Existing users** should export a JSON backup and stop the older app before copying its database directory. Development uses `server/portfolio.db` by default. The packaged service writes to `/app/data/portfolio.db` in `local_data`. It never mounts or migrates the development directory. Restore the JSON through the review screen, check the counts and keep the originals until verified.
+
+Keep the server on a trusted machine. The local profile opens automatically. The database and backup files contain readable portfolio data.
+
+## Development
+
+Use Node 24. From the root, install the three locked dependency sets and start the development servers.
 
 ```bash
-# Install dependencies
-npm install
-cd client && npm install && cd ../server && npm install && cd ..
-
-# Create env files
-cp .env.example .env
-cp server/.env.example server/.env
-
-# Start dev servers
+npm ci
+npm --prefix client ci --ignore-scripts
+npm --prefix server ci
 npm run dev
 ```
 
-Client runs on `:34891`, server on `:34892`. Use `127.0.0.1` for the local server proxy.
+The client uses port 34891 and proxies the API to 127.0.0.1 on port 34892. Set `BENCHMARK_MODE=offline` in the server environment to skip external price lookups. An alternative is `docker compose up --build` for the two development containers. These use separate Node 24 dependency volumes and preserve the previous database path. Do not run a native server at the same time.
 
 ## Usage
 
@@ -63,6 +75,10 @@ Client runs on `:34891`, server on `:34892`. Use `127.0.0.1` for the local serve
 2. **Export your holdings** from Fidelity as CSV (`Accounts & Trade > Positions > Download`)
 3. **Review the CSV** and check the before and after counts, then confirm the import
 4. **View your dashboard** with snapshot values, allocation breakdown, and performance stats
+
+Use the chart cursor with a pointer, touch or keyboard. The arrow keys step one observation, Home and End jump to the limits, and Page Up and Page Down move about 10%. The graph keeps local peaks and troughs when drawing long series. The cursor reads every original observation. A zero benchmark is not substituted for a missing one. In offline mode, the second chart shows file-to-file changes.
+
+Holdings sort and filter across all rows before paging. Closed positions load on expansion in pages of 50. For existing integrations, `GET /api/holdings` and `GET /api/closed-positions` still return full arrays. Add `?summary=1` to the first for counts and benchmark mode, or `?page=1&limit=50` to the second for an ordered page. The page size is capped at 100.
 
 ### Import and recovery
 
@@ -73,11 +89,11 @@ Client runs on `:34891`, server on `:34892`. Use `127.0.0.1` for the local serve
 - Use complete snapshots in ascending date order. The downloaded date controls the snapshot, with US Eastern time as the fallback when the footer is missing. An older file is rejected without writes. A correction for the latest date replaces the entire date. Back up before any import. Missing accounts on a same-day correction require confirmation. Clear retains saved dates. To deliberately restart with earlier dates, use Back up and reset history and verify that the download was saved before confirming.
 - For lots missing some costs, the combined basis is unknown. Cost-based totals only include known positions. Positive allocation percentages exclude negative balances. The comparison series estimates contributions from increases in known basis. When a quote or cost is missing, the comparison resumes with the next fully priced import. It is an approximation, and a change between snapshots may include deposits or withdrawals.
 - Size limits are 10 MiB for a positions CSV and 128 MiB for a JSON backup. Before upgrading a legacy installation, stop the app and copy the data directory. Unnamed lots are combined in current holdings. Same-day duplicate snapshots are combined only when current quantities or the daily total corroborate them. Otherwise the latest row is shown and earlier originals remain in SQLite tables named `legacy_*_duplicates` outside the ordinary JSON export.
-- Use Node 22.12 or newer. Run `npm ci` and `npm test` in each of `client` and `server`. The client production build is `npm run build`. For a browser check use `npm run test:e2e` from the built client with Playwright Core and Chromium available. The fixture uses loopback and mocked data.
+- Use Node 24 for parity with CI. Run `npm ci` and `npm test` in each of `client` and `server`. The client production build is `npm run build`. For a browser check use `npm run test:e2e` from the built client with Playwright Core and Chromium available. The fixture uses a direct local HTML file, loopback and mocked data. CI also restores a 1,300-row backup in a disposable, network-isolated container with a read-only root.
 
 ### Supported CSV Format
 
-The parser handles Fidelity's standard positions export:
+Use a full Fidelity positions export with Account Number, Symbol, Quantity, and Current Value or Last Price. If a Current Value column exists, fill it for every position. A quoted position must have a nonzero quantity. A missing quote remains distinct from zero.
 
 ```
 Account Number,Account Name,Symbol,Description,Quantity,Last Price,...,Cost Basis Total,Average Cost Basis,Type
@@ -92,13 +108,15 @@ portfolio-tracker/
 ├── client/                 # React frontend (Vite)
 │   ├── src/
 │   │   ├── components/     # Dashboard, HoldingsTable, Charts, Login, CsvUpload
-│   │   ├── context/        # AuthContext
+│   │   ├── compare/        # Offline worker and comparison page
 │   │   └── api.js          # API client
 │   └── Dockerfile
 ├── server/                 # Express backend
 │   ├── server.js           # API routes, CSV parser, Yahoo Finance integration
 │   ├── db.js               # SQLite schema, encryption helpers, CRUD
 │   └── Dockerfile
+├── Dockerfile              # Packaged dashboard and API
+├── compose.packaged.yml    # Loopback server and isolated storage
 ├── docker-compose.yml
 └── .env.example
 ```
@@ -110,7 +128,11 @@ portfolio-tracker/
 | `CLIENT_PORT` | Frontend port | `34891` |
 | `SERVER_PORT` | Backend port | `34892` |
 | `ENCRYPTION_KEY` | Used only by legacy helpers | Optional |
-| `SESSION_SECRET` | Express session secret | `dev-secret-change-me` |
+| `SESSION_SECRET` | Optional local session key | Random per start when unset |
+| `BENCHMARK_MODE` | `offline` disables all external price lookups | Offline in packaged, online in development |
+| `TRACKER_PORT` | Packaged loopback port | `34893` |
+| `DB_PATH` | SQLite file | See storage locations above |
+| `CLIENT_DIST` | Built client to serve | `/app/public` in the packaged image |
 
 ## License
 

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; worker-src blob:; connect-src 'none'; img-src data:; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Snapshot comparison · Portfolio Tracker</title>
+  <link rel="icon" href="data:,">
+  <style>__STYLE__</style>
+</head>
+<body>
+  <header>
+    <div class="wrap mast">
+      <span class="wordmark"><svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><path d="M1 3h30v26H1z" fill="currentColor"/><path d="M7 22V10h5v12zm8 0v-8h4v8zm7 0V7h4v15z" fill="#efecdc"/></svg> Portfolio Tracker</span>
+      <span class="local"><span aria-hidden="true"></span> Offline</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="intro" aria-labelledby="title">
+      <div>
+        <h1 id="title">What changed?</h1>
+        <p>Compare two Fidelity positions exports. The files stay in this tab and your saved holdings stay untouched.</p>
+      </div>
+      <button id="demo" class="outline">Try a sample</button>
+    </section>
+    <noscript>This local comparison needs JavaScript enabled.</noscript>
+    <section class="inputs" aria-label="Choose snapshots">
+      <label class="slot">
+        <span><b>01</b> First snapshot</span>
+        <span id="nameA">Choose a CSV</span>
+        <input id="first" type="file" accept=".csv,text/csv" aria-label="First snapshot CSV">
+      </label>
+      <button id="swap" class="outline" disabled><span aria-hidden="true">⇄</span> Swap files</button>
+      <label class="slot">
+        <span><b>02</b> Second snapshot</span>
+        <span id="nameB">Choose a CSV</span>
+        <input id="second" type="file" accept=".csv,text/csv" aria-label="Second snapshot CSV">
+      </label>
+    </section>
+    <div class="commands">
+      <span id="message" role="status">Up to 10 MiB per file · UTF-8 · USD</span>
+      <button class="quiet" id="reset" disabled>Clear files</button>
+    </div>
+    <p role="alert" id="problem" hidden></p>
+    <section id="results" aria-labelledby="heading" hidden>
+      <div class="titleline"><h2 id="heading">Snapshot totals</h2><button class="outline" id="save">Save comparison JSON</button></div>
+      <p id="warning" class="notice" hidden></p>
+      <div id="cards">
+        <article><h3 id="start">First</h3><strong id="initial"></strong></article>
+        <article><h3 id="end">Second</h3><strong id="final"></strong></article>
+        <article><h3>Difference in value</h3><strong id="delta"></strong></article>
+      </div>
+      <div id="bridge" aria-label="Breakdown of the difference">
+        <div><span>In both files</span><b id="shared"></b></div>
+        <div><span>Only in second</span><b id="added"></b></div>
+        <div><span>Only in first</span><b id="dropped"></b></div>
+      </div>
+      <p class="note">These differences can include deposits, withdrawals and missing accounts. A missing position does not establish a sale.</p>
+      <div class="titleline"><h2>Positions</h2><span id="count" role="status"></span></div>
+      <section class="filters" aria-label="Filter positions">
+        <label>Find a symbol<input type="search" id="search" autocomplete="off" spellcheck="false" placeholder="e.g. NORTH"></label>
+        <label>Account<select id="account"><option value="">All accounts</option></select></label>
+        <label>Change<select id="status"><option value="">All positions</option><option value="changed">Changed only</option></select></label>
+        <label>Order<select id="order"><option value="largest">Largest difference</option><option value="smallest">Smallest difference</option><option value="symbol">Symbol A–Z</option></select></label>
+      </section>
+      <p class="note" id="subtotal"></p>
+      <div id="list" role="list" aria-label="Compared positions"></div>
+      <nav aria-label="Results pages" hidden id="pages">
+        <button id="prev" class="outline">Previous</button>
+        <span id="page"></span>
+        <button id="next" class="outline">Next</button>
+      </nav>
+    </section>
+    <details>
+      <summary>How the comparison works</summary>
+      <p>Use complete, unedited exports with the same currency. File order sets the direction. If either date is missing, no date is inferred. Amounts are shown in USD.</p>
+      <p>Matching uses account number and symbol. Account numbers become numbered aliases in order of first appearance. An account renamed between exports still matches. To keep two accounts distinct, these aliases can differ from the saved dashboard, which groups by display name.</p>
+      <p>Lots are grouped before each position is rounded to cents. Price times quantity is used only if there is no current value column. The difference counts an absent position as zero. A dash in the details means no value was available.</p>
+      <p>Each row gets its first applicable label in this order — present in one file only, changed quantity, changed value, changed total cost, unchanged. Open a row to check all three fields. Filters only change the list and its subtotal.</p>
+      <p>Comparison JSON includes every row, with dates, aliases, symbols, quantities and amounts in cents. Keep the downloaded file private. Clearing this page leaves downloads alone.</p>
+    </details>
+  </main>
+  <script type="text/plain" id="worker">__WORKER__</script>
+  <script>__MAIN__</script>
+</body>
+</html>

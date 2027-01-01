@@ -1,5 +1,6 @@
 import { useState, useMemo, useDeferredValue } from 'react';
-import { formatCurrency } from '../utils/format';
+import Pager, { PAGE_SIZE } from './Pager';
+import { formatCurrency, formatPercent } from '../utils/format';
 import { prepareHoldingsRows, filterAndSortHoldings } from '../utils/portfolio';
 
 const COLUMNS = [
@@ -19,6 +20,7 @@ export default function HoldingsTable({ holdings }) {
   const [sortAsc, setSortAsc] = useState(false);
   const [query, setQuery] = useState('');
   const [account, setAccount] = useState('all');
+  const [page, setPage] = useState(1);
   const deferredQuery = useDeferredValue(query);
 
   const { rows: preparedRows, accounts } = useMemo(
@@ -36,7 +38,11 @@ export default function HoldingsTable({ holdings }) {
     [preparedRows, deferredQuery, account, sortKey, sortAsc],
   );
 
+  const current = Math.min(page, Math.max(1, Math.ceil(sorted.length / PAGE_SIZE)));
+  const visible = sorted.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
+
   function handleSort(key) {
+    setPage(1);
     if (key === sortKey) setSortAsc(!sortAsc);
     else { setSortKey(key); setSortAsc(false); }
   }
@@ -56,7 +62,7 @@ export default function HoldingsTable({ holdings }) {
           <input
             type="search"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { setQuery(e.target.value); setPage(1); }}
             placeholder="Filter by symbol or description..."
             aria-label="Filter holdings"
             className="w-full sm:w-64 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-white placeholder-slate-500 focus:border-cyan-500/50 focus:outline-none transition"
@@ -64,7 +70,7 @@ export default function HoldingsTable({ holdings }) {
           {accounts.length > 1 && (
             <select
               value={account}
-              onChange={(e) => setAccount(e.target.value)}
+              onChange={(e) => { setAccount(e.target.value); setPage(1); }}
               aria-label="Filter by account"
               className="w-full sm:w-auto rounded-lg border border-white/10 bg-slate-900/90 px-3 py-1.5 text-sm text-slate-200 focus:border-cyan-500/50 focus:outline-none transition"
             >
@@ -77,7 +83,7 @@ export default function HoldingsTable({ holdings }) {
           {isFiltered && (
             <button
               type="button"
-              onClick={() => { setQuery(''); setAccount('all'); }}
+              onClick={() => { setPage(1); setQuery(''); setAccount('all'); }}
               className="self-start sm:self-auto rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-slate-400 hover:text-white hover:bg-white/5 transition"
             >
               Reset
@@ -85,11 +91,12 @@ export default function HoldingsTable({ holdings }) {
           )}
         </div>
         <span className="text-xs text-slate-400">
-          Showing {sorted.length} of {preparedRows.length}
+          {sorted.length > PAGE_SIZE ? 'Matched' : 'Showing'} {sorted.length} of {preparedRows.length}
         </span>
       </div>
 
-      <div className="glass overflow-x-auto rounded-2xl">
+      <Pager name="holdings" page={current} total={sorted.length} onChange={setPage} />
+      <div tabIndex={0} role="region" aria-label="Current positions" className="glass overflow-x-auto rounded-2xl">
         {sorted.length === 0 ? (
           <p className="px-4 py-6 text-center text-sm text-slate-500">
             No holdings match the current filter.
@@ -101,17 +108,19 @@ export default function HoldingsTable({ holdings }) {
                 {COLUMNS.map((col) => (
                   <th
                     key={col.key}
-                    onClick={() => handleSort(col.key)}
+                    aria-sort={sortKey === col.key ? (sortAsc ? 'ascending' : 'descending') : undefined}
                     className="cursor-pointer whitespace-nowrap px-2.5 py-2.5 sm:px-4 sm:py-3 text-left text-xs font-medium uppercase tracking-wider text-slate-400 select-none hover:text-cyan-400 transition"
                   >
-                    {col.label}
-                    {sortKey === col.key ? <span className="text-cyan-400">{arrow}</span> : ''}
+                    <button type="button" className="w-full text-left uppercase" onClick={() => handleSort(col.key)}>
+                      {col.label}
+                      {sortKey === col.key ? <span aria-hidden="true" className="text-cyan-400">{arrow}</span> : ''}
+                    </button>
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-white/5">
-              {sorted.map((h) => {
+              {visible.map((h) => {
                 const dayPct = h.dayChangePercent || 0;
                 const glPct = h.gainLossPercent || 0;
                 return (
@@ -120,7 +129,7 @@ export default function HoldingsTable({ holdings }) {
                       <div className="flex items-center gap-1.5">
                         <span>{h.symbol}</span>
                         {showAccountBadge && h.accountName && (
-                          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-normal text-slate-400">
+                          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-normal text-slate-200">
                             {h.accountName}
                           </span>
                         )}
@@ -130,17 +139,14 @@ export default function HoldingsTable({ holdings }) {
                     <td className="whitespace-nowrap px-2.5 py-2.5 sm:px-4 sm:py-3 text-right text-slate-200">{h.quantity}</td>
                     <td className="whitespace-nowrap px-2.5 py-2.5 sm:px-4 sm:py-3 text-right text-slate-200">{formatCurrency(h.currentPrice)}</td>
                     <td className="whitespace-nowrap px-2.5 py-2.5 sm:px-4 sm:py-3 text-right text-white font-medium">{formatCurrency(h.currentValue)}</td>
-                    <td className={`whitespace-nowrap px-2.5 py-2.5 sm:px-4 sm:py-3 text-right font-medium ${dayPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {dayPct >= 0 ? '+' : ''}
-                      {dayPct.toFixed(2)}%
+                    <td className={`whitespace-nowrap px-2.5 py-2.5 sm:px-4 sm:py-3 text-right font-medium ${dayPct >= 0 ? 'text-emerald-400' : 'text-rose-300'}`}>
+                      {Number.isFinite(h.dayChangePercent) ? formatPercent(dayPct) : '—'}
                     </td>
-                    <td className={`whitespace-nowrap px-2.5 py-2.5 sm:px-4 sm:py-3 text-right font-medium ${glPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {glPct >= 0 ? '+' : ''}
-                      {glPct.toFixed(2)}%
+                    <td className={`whitespace-nowrap px-2.5 py-2.5 sm:px-4 sm:py-3 text-right font-medium ${glPct >= 0 ? 'text-emerald-400' : 'text-rose-300'}`}>
+                      {Number.isFinite(h.gainLossPercent) ? formatPercent(glPct) : '—'}
                     </td>
-                    <td className={`whitespace-nowrap px-2.5 py-2.5 sm:px-4 sm:py-3 text-right font-medium ${h.contribution >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {h.contribution >= 0 ? '+' : ''}
-                      {h.contribution.toFixed(2)}%
+                    <td className={`whitespace-nowrap px-2.5 py-2.5 sm:px-4 sm:py-3 text-right font-medium ${h.contribution >= 0 ? 'text-emerald-400' : 'text-rose-300'}`}>
+                      {Number.isFinite(h.gainLossPercent) ? formatPercent(h.contribution) : '—'}
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-2.5 sm:px-4 sm:py-3 text-right text-slate-400">
                       {h.allocation.toFixed(1)}%

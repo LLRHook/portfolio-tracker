@@ -101,6 +101,7 @@ export const api = {
   },
 
   // Portfolio data
+  getSummary: signal => request('/holdings?summary=1', { signal }),
   getHoldings: () => request('/holdings'),
 
   previewContext: (kind, signal) => request('/preview-context?kind=' + kind, { cache: 'no-store', signal }),
@@ -115,6 +116,7 @@ export const api = {
   },
 
   // Closed positions
+  getClosedPage: (page, limit, signal) => request('/closed-positions?page=' + page + '&limit=' + limit, { signal }),
   getClosedPositions: () => request('/closed-positions'),
 
   // Backup / Restore

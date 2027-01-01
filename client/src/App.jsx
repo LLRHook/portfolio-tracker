@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { api } from './api';
 import Dashboard from './components/Dashboard';
 
@@ -6,27 +6,44 @@ const CsvUpload = lazy(() => import('./components/CsvUpload'));
 
 function App() {
   const [holdings, setHoldings] = useState(null);
-  const [closedPositions, setClosedPositions] = useState([]);
+  const [summary, setSummary] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [upload, setUpload] = useState(null);
 
-  const fetchData = useCallback(() => {
+  function fetchData() {
+    setFailed(false);
     setLoading(true);
-    Promise.all([
-      api.getHoldings().then(data => {
-        const list = data.holdings || data;
-        return Array.isArray(list) ? list : [];
-      }).catch(() => []),
-      api.getClosedPositions().catch(() => []),
-    ]).then(([h, cp]) => {
-      setHoldings(h);
-      setClosedPositions(cp);
-    }).finally(() => setLoading(false));
-  }, []);
+    setRevision(n => n + 1);
+  }
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    api.getSummary(signal).then(data => {
+      if (signal.aborted) return;
+      const list = data.holdings || data;
+      if (!Array.isArray(list)) throw new Error('Missing holdings');
+      setHoldings(list);
+      setSummary(data);
+    }).catch(() => {
+      if (!signal.aborted) setFailed(true);
+    }).finally(() => {
+      if (!signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [revision]);
+
+  if (failed) {
+    return (
+      <main className="mx-auto max-w-lg space-y-4 p-6">
+        <p role="alert">Could not read your holdings. Check that the server is running.</p>
+        <button className="text-cyan-300 underline" onClick={fetchData}>Retry</button>
+        <a className="ml-5 text-cyan-300 underline" href="/compare.html">Compare two CSVs</a>
+      </main>
+    );
+  }
 
   if (loading) {
     return (
@@ -59,10 +76,11 @@ function App() {
   return (
     <Dashboard
       holdings={holdings}
-      closedPositions={closedPositions}
+      closedCount={summary?.closedCount}
+      benchmarkEnabled={summary?.benchmarkEnabled !== false}
       onImportCsv={() => setUpload('import')}
       onRestore={() => setUpload('restore')}
-      onClearHoldings={() => { setHoldings([]); setClosedPositions([]); }}
+      onClearHoldings={() => { setHoldings([]); setSummary(null); }}
     />
   );
 }

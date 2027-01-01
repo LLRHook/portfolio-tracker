@@ -4,9 +4,9 @@ import { decodeFile, previewBackup, previewImport } from '../../../server/previe
 
 // One disposable worker per selection. Only the bounded review crosses back
 // to the UI. Terminating it also cancels a large JSON parse immediately.
-self.onmessage = async ({ data: { file, context, kind } }) => {
+self.onmessage = ({ data: { buffer, context, kind } }) => {
   try {
-    const text = decodeFile(await file.arrayBuffer());
+    const text = decodeFile(buffer);
     const preview = kind === 'restore' ? previewBackup(text, context) : previewImport(text, context);
     self.postMessage({ preview });
   } catch (err) {

@@ -22,11 +22,6 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             {
-              name: 'recharts',
-              test: /node_modules[\\/](recharts|d3-|victory-vendor)/,
-              priority: 20,
-            },
-            {
               name: 'react-vendor',
               test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
               // Keep React itself out of the lazy chart dependency graph.
