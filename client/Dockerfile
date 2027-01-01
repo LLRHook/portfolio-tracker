@@ -2,9 +2,10 @@ FROM node:22-slim
 
 WORKDIR /app
 
-COPY package.json ./
-RUN npm install
+COPY client/package.json client/package-lock.json ./
+RUN npm ci --ignore-scripts
 
-COPY . .
+COPY client/ .
+COPY server/csv.js server/package.json /server/
 
 CMD ["sh", "-c", "npx vite --host 0.0.0.0 --port ${CLIENT_PORT:-34891}"]

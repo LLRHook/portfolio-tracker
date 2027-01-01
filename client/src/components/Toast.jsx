@@ -24,7 +24,7 @@ export function ToastProvider({ children }) {
   return (
     <ToastContext.Provider value={{ addToast }}>
       {children}
-      <div className="fixed bottom-4 right-4 z-50 space-y-2">
+      <div className="fixed bottom-4 left-4 right-4 sm:left-auto z-50 space-y-2">
         {toasts.map((toast) => (
           <ToastItem key={toast.id} toast={toast} onClose={() => removeToast(toast.id)} />
         ))}
@@ -56,10 +56,9 @@ function ToastItem({ toast, onClose }) {
 
   return (
     <div
-      className={`flex items-center gap-3 rounded-lg border-l-4 px-4 py-3 shadow-lg transition-all duration-300 ${
+      className={`flex w-full sm:w-[340px] max-w-full items-center gap-3 rounded-lg border-l-4 px-4 py-3 shadow-lg transition-all duration-300 ${
         typeStyles[toast.type]
       } ${visible ? 'translate-x-0 opacity-100' : 'translate-x-full opacity-0'}`}
-      style={{ minWidth: '280px', maxWidth: '400px' }}
     >
       <span className={`text-sm font-medium ${iconColors[toast.type]}`}>
         {toast.type === 'success' && '\u2713'}

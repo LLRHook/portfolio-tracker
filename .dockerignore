@@ -1,0 +1,11 @@
+**
+!client/
+!client/src/**
+!client/public/**
+!client/*.json
+!client/*.html
+!client/*.js
+!client/*.css
+!server/
+!server/csv.js
+!server/package.json

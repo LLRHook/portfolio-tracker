@@ -35,7 +35,9 @@ function App() {
     );
   }
 
-  if (!holdings || holdings.length === 0 || showUpload) {
+  const hasExistingHoldings = Boolean(holdings && holdings.length > 0);
+
+  if (!hasExistingHoldings || showUpload) {
     return (
       <div className="min-h-screen">
         <CsvUpload
@@ -43,6 +45,7 @@ function App() {
             setShowUpload(false);
             fetchData();
           }}
+          onCancel={hasExistingHoldings ? () => setShowUpload(false) : undefined}
         />
       </div>
     );
@@ -53,6 +56,7 @@ function App() {
       holdings={holdings}
       closedPositions={closedPositions}
       onImportCsv={() => setShowUpload(true)}
+      onDataChanged={fetchData}
       onClearHoldings={() => { setHoldings([]); setClosedPositions([]); }}
     />
   );

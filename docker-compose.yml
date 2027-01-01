@@ -3,8 +3,9 @@ services:
     build:
       context: ./server
     ports:
-      - "${SERVER_PORT:-34892}:${SERVER_PORT:-34892}"
+      - "127.0.0.1:${SERVER_PORT:-34892}:${SERVER_PORT:-34892}"
     environment:
+      - LISTEN_HOST=0.0.0.0
       - PORT=${SERVER_PORT:-34892}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY}
       - SESSION_SECRET=${SESSION_SECRET:-change-me-in-production}
@@ -17,15 +18,18 @@ services:
 
   client:
     build:
-      context: ./client
+      context: .
+      dockerfile: client/Dockerfile
     ports:
-      - "${CLIENT_PORT:-34891}:${CLIENT_PORT:-34891}"
+      - "127.0.0.1:${CLIENT_PORT:-34891}:${CLIENT_PORT:-34891}"
     environment:
       - VITE_API_URL=http://localhost:${SERVER_PORT:-34892}
+      - VITE_PROXY_TARGET=http://server:${SERVER_PORT:-34892}
       - CLIENT_PORT=${CLIENT_PORT:-34891}
       - SERVER_PORT=${SERVER_PORT:-34892}
     volumes:
       - ./client:/app
+      - ./server/csv.js:/server/csv.js:ro
       - client_node_modules:/app/node_modules
     depends_on:
       - server

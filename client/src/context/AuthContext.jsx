@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { api } from '../api';
+import { api, clearHistoryCache } from '../api';
 
 const AuthContext = createContext(null);
 
@@ -12,6 +12,7 @@ export function AuthProvider({ children }) {
       const data = await api.status();
       setUser({ authenticated: true, username: data.username, linked: data.linked });
     } catch {
+      clearHistoryCache();
       setUser(null);
     } finally {
       setChecked(true);
@@ -24,7 +25,10 @@ export function AuthProvider({ children }) {
 
   // Listen for 401 events from the api module
   useEffect(() => {
-    const handler = () => setUser(null);
+    const handler = () => {
+      clearHistoryCache();
+      setUser(null);
+    };
     window.addEventListener('auth:unauthorized', handler);
     return () => window.removeEventListener('auth:unauthorized', handler);
   }, []);

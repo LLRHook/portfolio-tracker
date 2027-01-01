@@ -25,11 +25,15 @@ jobs:
 
       - name: Install client dependencies
         working-directory: client
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Build client
         working-directory: client
         run: npm run build
+
+      - name: Test client
+        working-directory: client
+        run: npm test
 
       - name: Install server dependencies
         working-directory: server
@@ -38,3 +42,7 @@ jobs:
       - name: Server syntax check
         working-directory: server
         run: node --check server.js
+
+      - name: Test server
+        working-directory: server
+        run: npm test
