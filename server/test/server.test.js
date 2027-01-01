@@ -36,6 +36,45 @@ function makeJsonMultipart(filename, obj) {
   return form;
 }
 
+// Rows in a Fidelity positions export end with a comma that the header lacks.
+const fidelityExport = [
+  "Account Number,Account Name,Symbol,Description,Quantity,Last Price,Last Price Change,Current Value,Today's Gain/Loss Dollar,Today's Gain/Loss Percent,Total Gain/Loss Dollar,Total Gain/Loss Percent,Percent Of Account,Cost Basis Total,Average Cost Basis,Type",
+  'Z00000001,Individual,SPAXX**,HELD IN MONEY MARKET,,,,$123.45,,,,,2.69%,,,Cash,',
+  'Z00000001,Individual,VTI,VANGUARD TOTAL STOCK MARKET ETF,10,$250.00,+$1.50,"$2,500.00",+$15.00,+0.60%,+$500.00,+25.00%,54.45%,"$2,000.00",$200.00,Cash,',
+  'Z00000002,ROTH IRA,GIFT,NO COST ON FILE,2,$984.00,-$2.00,"$1,968.00",-$4.00,-0.20%,n/a,n/a,42.86%,n/a,n/a,Cash,',
+  '',
+  '"The data and information in this spreadsheet is provided to you solely for your use."',
+  '',
+  '"Date downloaded Mar-24-2026 1:02 p.m ET"',
+].join('\r\n');
+
+test('a Fidelity export with a comma at the end of each row imports every position', async () => {
+  const store = createDb(':memory:');
+  const server = await startTestServer(createApp({ store, benchmarkEnabled: false }));
+  try {
+    const res = await fetch(`${server.baseUrl}/api/import`, {
+      method: 'POST', body: makeCsvMultipart('positions.csv', fidelityExport),
+    });
+    assert.deepEqual(await res.json(), { imported: 3, snapshotDate: '2026-03-24', spyShares: 0 });
+    const rows = await (await fetch(`${server.baseUrl}/api/holdings`)).json();
+    assert.deepEqual(
+      rows.map(r => [r.accountName, r.symbol, r.quantity, r.costBasis, r.currentValue]),
+      [['Individual', 'SPAXX', 1, 123.45, 123.45], ['Individual', 'VTI', 10, 200, 2500], ['ROTH IRA', 'GIFT', 2, null, 1968]],
+    );
+  } finally {
+    await server.close();
+    store.close();
+  }
+});
+
+test('only one empty field after the last column is accepted', () => {
+  const header = 'Account Number,Symbol,Quantity,Current Value\n';
+  assert.equal(parseFidelityCsv(header + 'Z1,VTI,2,10,\n').holdings.length, 1);
+  for (const row of ['Z1,VTI,2,10,,', 'Z1,VTI,2,10,5', 'Z1,VTI,2']) {
+    assert.throws(() => parseFidelityCsv(header + row + '\n'), /Wrong column count/);
+  }
+});
+
 test('createDb initializes fresh database without daily_totals.spy_shares crash and creates history index', () => {
   const store = createDb(':memory:');
   try {

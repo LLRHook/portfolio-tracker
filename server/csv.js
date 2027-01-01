@@ -129,12 +129,12 @@ function records(text) {
 }
 
 function amount(field, column, record) {
-  if (!field || field === '--') return null;
+  if (!field || field === '--' || /^n\/a$/i.test(field)) return null;
   const str = stripMoney(field).replace(/^\((.+)\)$/, '-$1');
   const value = Number(str);
   const numeric = field.replace(/^\((.+)\)$/, '$1').replace(/^(?:\$[+-]?|[+-]\$?)/, '').replace(/%$/, '');
   if (!Number.isFinite(value) || !/^(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)$/.test(numeric)) {
-    throw new CsvInputError('Check ' + column + ' in CSV row ' + record + '. Use a number, a blank or --.');
+    throw new CsvInputError('Check ' + column + ' in CSV row ' + record + '. Use a number, a blank, -- or n/a.');
   }
   return value;
 }
@@ -175,6 +175,8 @@ export function parseFidelityCsv(text, fallbackDate = snapshotDay(), { accountAl
       throw new CsvInputError('Check the account number in CSV row ' + (i + 1) + '. Use the original positions export.');
     }
     if (row[ticker]?.startsWith('**')) continue;
+    // Fidelity ends position rows with a comma the header does not have.
+    if (row.length === headers.length + 1 && !row.at(-1)) row.pop();
     if (row.length !== headers.length) {
       throw new CsvInputError('Wrong column count in CSV row ' + (i + 1) + '. Check commas and quotes.');
     }
